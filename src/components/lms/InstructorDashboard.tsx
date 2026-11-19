@@ -140,14 +140,32 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
     return true;
   });
 
-  // بيانات التكليفات
-  const [localSubmissions, setLocalSubmissions] = useState<MockStudentSubmission[]>(propSubmissions || []);
-  const submissions = propSubmissions || localSubmissions;
+  // دمج التكليفات القادمة من Props والتسليمات المحملة محلياً أو من Firebase
+  const [localSubmissions, setLocalSubmissions] = useState<MockStudentSubmission[]>([]);
+  const submissions = React.useMemo(() => {
+    const map = new Map<string, MockStudentSubmission>();
+    (propSubmissions || []).forEach((s) => map.set(s.id || `${s.studentUid}_${s.assignmentTitle}`, s));
+    localSubmissions.forEach((s) => map.set(s.id || `${s.studentUid}_${s.assignmentTitle}`, s));
+    return Array.from(map.values());
+  }, [propSubmissions, localSubmissions]);
 
-  // تصفية التكليفات الخاصة بطلاب هذا الكورس
-  const courseSubmissions = submissions.filter((sub) =>
-    courseApprovedStudents.some((s) => s.studentUid === sub.studentUid || (s.studentName && s.studentName === sub.studentName))
-  );
+  // بيانات المنهج
+  const [localCurriculum, setLocalCurriculum] = useState(INITIAL_CURRICULUM);
+  const curriculum = propCurriculum || localCurriculum;
+
+  // تصفية التكليفات الخاصة بهذا الكورس
+  const courseSubmissions = React.useMemo(() => {
+    const courseAssignmentTitles = (curriculum.modules || []).flatMap((m) => (m.assignments || []).map((a) => a.title));
+    return submissions.filter((sub) => {
+      if (courseAssignmentTitles.length > 0 && courseAssignmentTitles.includes(sub.assignmentTitle)) {
+        return true;
+      }
+      if (courseApprovedStudents.length > 0) {
+        return courseApprovedStudents.some((s) => s.studentUid === sub.studentUid || (s.studentName && s.studentName === sub.studentName));
+      }
+      return true;
+    });
+  }, [submissions, curriculum, courseApprovedStudents]);
 
   const [selectedSubmission, setSelectedSubmission] = useState<MockStudentSubmission | null>(null);
   const [gradeInput, setGradeInput] = useState<number>(0);
@@ -155,14 +173,28 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const [requestRevisionToggle, setRequestRevisionToggle] = useState<boolean>(false);
   const [revisionNotesInput, setRevisionNotesInput] = useState<string>('');
 
-  // بيانات الاختبارات
-  const [localExamAttempts, setLocalExamAttempts] = useState<MockExamAttemptForInstructor[]>(propExamAttempts || []);
-  const examAttempts = propExamAttempts || localExamAttempts;
+  // دمج محاولات الاختبارات
+  const [localExamAttempts, setLocalExamAttempts] = useState<MockExamAttemptForInstructor[]>([]);
+  const examAttempts = React.useMemo(() => {
+    const map = new Map<string, MockExamAttemptForInstructor>();
+    (propExamAttempts || []).forEach((a) => map.set(a.id || `${a.studentUid}_${a.examTitle}`, a));
+    localExamAttempts.forEach((a) => map.set(a.id || `${a.studentUid}_${a.examTitle}`, a));
+    return Array.from(map.values());
+  }, [propExamAttempts, localExamAttempts]);
 
-  // تصفية الاختبارات الخاصة بطلاب هذا الكورس
-  const courseExamAttempts = examAttempts.filter((att) =>
-    courseApprovedStudents.some((s) => s.studentUid === att.studentUid || (s.studentName && s.studentName === att.studentName))
-  );
+  // تصفية الاختبارات الخاصة بهذا الكورس
+  const courseExamAttempts = React.useMemo(() => {
+    const courseExamTitles = (curriculum.modules || []).flatMap((m) => (m.exams || []).map((e) => e.title));
+    return examAttempts.filter((att) => {
+      if (courseExamTitles.length > 0 && courseExamTitles.includes(att.examTitle)) {
+        return true;
+      }
+      if (courseApprovedStudents.length > 0) {
+        return courseApprovedStudents.some((s) => s.studentUid === att.studentUid || (s.studentName && s.studentName === att.studentName));
+      }
+      return true;
+    });
+  }, [examAttempts, curriculum, courseApprovedStudents]);
 
   const [selectedAttempt, setSelectedAttempt] = useState<MockExamAttemptForInstructor | null>(null);
   const [overrideScoreInput, setOverrideScoreInput] = useState<number>(0);
@@ -191,10 +223,6 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       att.examTitle.toLowerCase().includes(examSearch.toLowerCase());
     return matchesStatus && matchesSearch;
   });
-
-  // بيانات المنهج
-  const [localCurriculum, setLocalCurriculum] = useState(INITIAL_CURRICULUM);
-  const curriculum = propCurriculum || localCurriculum;
 
   // إدارة المديولات والوحدات
   const [targetModuleId, setTargetModuleId] = useState<string>('');
@@ -321,6 +349,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const [newLessonYoutube, setNewLessonYoutube] = useState('');
   const [newLessonAudio, setNewLessonAudio] = useState('');
   const [newLessonDrive, setNewLessonDrive] = useState('');
+  const [newLessonDuration, setNewLessonDuration] = useState<number>(30);
 
   // نافذة إضافة تكليف جديد
   const [isAddAssignmentModalOpen, setIsAddAssignmentModalOpen] = useState(false);
@@ -330,23 +359,14 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const [assignmentMaxScore, setAssignmentMaxScore] = useState(20);
   const [assignmentDeadline, setAssignmentDeadline] = useState('2026-11-25');
 
-  // نافذة إضافة اختبار جديد
+  // نافذة إضافة اختبار جديد وملخص معاينة الاختبار
   const [isAddExamModalOpen, setIsAddExamModalOpen] = useState(false);
+  const [examSummaryModal, setExamSummaryModal] = useState<MockExamItem | null>(null);
   const [examType, setExamType] = useState<'theory' | 'final' | 'quiz' | 'practical'>('theory');
   const [examTitle, setExamTitle] = useState('');
   const [examDuration, setExamDuration] = useState(30);
   const [examMaxScore, setExamMaxScore] = useState(30);
-  const [examQuestions, setExamQuestions] = useState<Array<{ qText: string; optA: string; optB: string; optC: string; optD: string; correctOpt: string; points: number }>>([
-    {
-      qText: 'أي من البرمجيات التالية تستخدم في التحليل الإحصائي التلوي Meta-Analysis؟',
-      optA: 'RevMan & R',
-      optB: 'Photoshop',
-      optC: 'Microsoft Word',
-      optD: 'Google Sheets فقط',
-      correctOpt: 'A',
-      points: 5,
-    }
-  ]);
+  const [examQuestions, setExamQuestions] = useState<Array<{ qText: string; optA: string; optB: string; optC: string; optD: string; correctOpt: string; points: number }>>([]);
   const [newQText, setNewQText] = useState('');
   const [newOptA, setNewOptA] = useState('');
   const [newOptB, setNewOptB] = useState('');
@@ -542,7 +562,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       youtubeId: lessonMediaType === 'video' ? (extractYoutubeId(newLessonYoutube) || 'dQw4w9WgXcQ') : undefined,
       driveAudioUrl: lessonMediaType === 'audio' ? newLessonAudio.trim() : undefined,
       audioUrl: lessonMediaType === 'audio' ? newLessonAudio.trim() : undefined,
-      durationMinutes: 45,
+      durationMinutes: Number(newLessonDuration) || 30,
       isMandatory: true,
       drivePdfUrl: newLessonDrive.trim() || 'https://drive.google.com',
     };
@@ -582,6 +602,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
     setNewLessonYoutube('');
     setNewLessonAudio('');
     setNewLessonDrive('');
+    setNewLessonDuration(30);
   };
 
   // 5. حذف درس من مديول
@@ -756,6 +777,8 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
     setIsAddExamModalOpen(false);
     setExamTitle('');
+    setExamQuestions([]);
+    setExamSummaryModal(newExamItem);
   };
 
   // 10. حذف اختبار من مديول
@@ -1650,6 +1673,10 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               <button
                 onClick={() => {
                   setTargetModuleId(curriculum.modules?.[0]?.id || '');
+                  setExamQuestions([]);
+                  setExamTitle('');
+                  setExamDuration(30);
+                  setExamMaxScore(30);
                   setIsAddExamModalOpen(true);
                 }}
                 className="btn btn-outline"

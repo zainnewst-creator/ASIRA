@@ -326,6 +326,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     if (studentUid && selectedCourseId) {
       saveExamAttempt(studentUid, selectedCourseId, {
         examId: firstExam?.id || 'exam-1',
+        examTitle: firstExam?.title || 'الاختبار النظري',
+        studentName,
         selectedAnswers,
         calculatedScore: score,
         examSubmitted: true,
@@ -367,6 +369,8 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     if (studentUid && selectedCourseId) {
       saveExamAttempt(studentUid, selectedCourseId, {
         examId: firstExam?.id || 'exam-1',
+        examTitle: firstExam?.title || 'الاختبار النظري',
+        studentName,
         selectedAnswers,
         calculatedScore: score,
         examSubmitted: true,
@@ -611,9 +615,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
     // حفظ التسليم في Firebase
     if (studentUid && selectedCourseId) {
+      const studentUniv = pendingEnrollments.find((e) => e.studentUid === studentUid)?.university || 'باحث أكاديمي';
       saveSubmission(studentUid, selectedCourseId, {
         assignmentId: targetId,
         assignmentTitle: targetTitle,
+        studentName,
+        studentUniversity: studentUniv,
         driveFileUrl: assignmentInputLink.trim(),
         status: 'submitted',
         grade: null,

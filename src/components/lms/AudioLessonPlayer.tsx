@@ -8,7 +8,9 @@ import {
   ExternalLink, 
   Headphones, 
   Sparkles,
-  FastForward
+  FastForward,
+  AlertCircle,
+  Loader2
 } from 'lucide-react';
 import { sanitizeUrl } from '../../utils/security';
 
@@ -19,7 +21,36 @@ interface AudioLessonPlayerProps {
   audioUrl?: string;
   driveAudioUrl?: string;
   durationMinutes?: number;
+  onEnded?: () => void;
 }
+
+// استخراج معرف ملف Google Drive إذا كان الرابط من درايف
+export const extractDriveFileId = (url?: string): string | null => {
+  if (!url) return null;
+  const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  return match ? match[1] : null;
+};
+
+// إنشاء روابط البث المباشر والاحتياطي
+export const getAudioStreamCandidates = (url: string): string[] => {
+  if (!url) return [];
+  const trimmed = url.trim();
+  const driveFileId = extractDriveFileId(trimmed);
+
+  if (driveFileId) {
+    return [
+      `https://docs.google.com/uc?export=download&id=${driveFileId}`,
+      `https://drive.usercontent.google.com/download?id=${driveFileId}&export=download`,
+      `https://drive.google.com/uc?id=${driveFileId}&export=download`,
+    ];
+  }
+
+  if (trimmed.includes('dropbox.com')) {
+    return [trimmed.replace('?dl=0', '?dl=1').replace('&dl=0', '&dl=1')];
+  }
+
+  return [trimmed];
+};
 
 export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
   title,
@@ -28,44 +59,85 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
   audioUrl = '',
   driveAudioUrl = '',
   durationMinutes = 30,
+  onEnded,
 }) => {
   const rawUrl = (audioUrl || driveAudioUrl).trim();
-
-  // استخراج معرف ملف Google Drive إذا كان الرابط من درايف
-  const extractDriveFileId = (url: string): string | null => {
-    if (!url) return null;
-    const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-    return match ? match[1] : null;
-  };
 
   const driveFileId = extractDriveFileId(rawUrl);
   const isDriveAudio = !!driveFileId || rawUrl.includes('drive.google.com');
 
-  // رابط التضمين لمشغل Google Drive
+  // رابط التضمين لمشغل Google Drive المتوافق
   const driveEmbedUrl = driveFileId 
     ? `https://drive.google.com/file/d/${driveFileId}/preview`
     : rawUrl;
 
-  // حالة مشغل الـ HTML5 الصوتي عند وجود ملف صوتي مباشر
+  // المرشحات المباشرة للبث الصوتي
+  const candidates = getAudioStreamCandidates(rawUrl);
+  const [candidateIndex, setCandidateIndex] = useState<number>(0);
+  const currentStreamUrl = candidates[candidateIndex] || candidates[0] || '';
+
+  // حالة مشغل الـ HTML5 الصوتي للمنصة
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(durationMinutes * 60);
   const [volume, setVolume] = useState<number>(1);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
-  const [useEmbedDrivePlayer, setUseEmbedDrivePlayer] = useState<boolean>(isDriveAudio);
 
-  // تحديث مدة الصوت عند تحميل الملف الصوتي
+  // جعل مشغل المنصة المدمج هو الافتراضي دائماً
+  const [useEmbedDrivePlayer, setUseEmbedDrivePlayer] = useState<boolean>(false);
+  const [hasPlaybackError, setHasPlaybackError] = useState<boolean>(false);
+
+  // إعادة ضبط الحالة عند تغير رابط الدرس الصوتي
+  useEffect(() => {
+    setIsPlaying(false);
+    setIsLoading(false);
+    setCurrentTime(0);
+    setCandidateIndex(0);
+    setHasPlaybackError(false);
+    setUseEmbedDrivePlayer(false);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+  }, [rawUrl]);
+
+  // تطبيق إعدادات الصوت ومعدل السرعة على عنصر الصوت
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackRate;
+      audioRef.current.volume = volume;
+      audioRef.current.muted = isMuted;
+    }
+  }, [candidateIndex, playbackRate, volume, isMuted]);
+
+  // تحديث مدة الصوت عند تحميل بيانات الملف الصوتي
   const handleLoadedMetadata = () => {
-    if (audioRef.current && !isNaN(audioRef.current.duration)) {
+    if (audioRef.current && !isNaN(audioRef.current.duration) && isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
       setDuration(audioRef.current.duration);
     }
+    setIsLoading(false);
+    setHasPlaybackError(false);
   };
 
   const handleTimeUpdate = () => {
     if (audioRef.current) {
       setCurrentTime(audioRef.current.currentTime);
+    }
+  };
+
+  // معالجة الخطأ في حال تعذر البث من رابط معين
+  const handleAudioError = () => {
+    console.warn(`[AudioPlayer] Stream error for candidate ${candidateIndex}:`, currentStreamUrl);
+    if (driveFileId && candidateIndex < candidates.length - 1) {
+      // المحاولة مع رابط البث التالي
+      setCandidateIndex((prev) => prev + 1);
+    } else {
+      setIsPlaying(false);
+      setIsLoading(false);
+      setHasPlaybackError(true);
     }
   };
 
@@ -75,7 +147,23 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
       audioRef.current.pause();
       setIsPlaying(false);
     } else {
-      audioRef.current.play().then(() => setIsPlaying(true)).catch(() => {});
+      setIsLoading(true);
+      setHasPlaybackError(false);
+      audioRef.current.play()
+        .then(() => {
+          setIsPlaying(true);
+          setIsLoading(false);
+        })
+        .catch((err) => {
+          console.warn('[AudioPlayer] Playback failed:', err);
+          setIsPlaying(false);
+          setIsLoading(false);
+          if (driveFileId && candidateIndex < candidates.length - 1) {
+            setCandidateIndex((prev) => prev + 1);
+          } else {
+            setHasPlaybackError(true);
+          }
+        });
     }
   };
 
@@ -84,6 +172,22 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
     setCurrentTime(targetTime);
     if (audioRef.current) {
       audioRef.current.currentTime = targetTime;
+    }
+  };
+
+  const seekBackward = () => {
+    if (audioRef.current) {
+      const nextTime = Math.max(0, audioRef.current.currentTime - 10);
+      audioRef.current.currentTime = nextTime;
+      setCurrentTime(nextTime);
+    }
+  };
+
+  const seekForward = () => {
+    if (audioRef.current) {
+      const nextTime = Math.min(duration, audioRef.current.currentTime + 10);
+      audioRef.current.currentTime = nextTime;
+      setCurrentTime(nextTime);
     }
   };
 
@@ -174,7 +278,10 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           {isDriveAudio && (
             <button
-              onClick={() => setUseEmbedDrivePlayer(!useEmbedDrivePlayer)}
+              onClick={() => {
+                setUseEmbedDrivePlayer(!useEmbedDrivePlayer);
+                setHasPlaybackError(false);
+              }}
               className="btn btn-outline"
               style={{
                 fontSize: '0.75rem',
@@ -182,10 +289,23 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
                 color: '#93c5fd',
                 borderColor: 'rgba(59, 130, 246, 0.4)',
                 background: useEmbedDrivePlayer ? 'rgba(59, 130, 246, 0.2)' : 'transparent',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
               }}
-              title="التبديل بين مشغل Drive والمشغل المدمج"
+              title="التبديل بين مشغل المنصة المدمج ومشغل Google Drive"
             >
-              {useEmbedDrivePlayer ? 'مشغل المنصة المدمج' : 'مشغل Google Drive'}
+              {useEmbedDrivePlayer ? (
+                <>
+                  <Headphones size={13} />
+                  <span>مشغل المنصة المدمج</span>
+                </>
+              ) : (
+                <>
+                  <ExternalLink size={13} />
+                  <span>مشغل Google Drive المتوافق</span>
+                </>
+              )}
             </button>
           )}
 
@@ -200,8 +320,11 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
                 padding: '0.35rem 0.65rem',
                 color: '#cbd5e1',
                 border: '1px solid rgba(255, 255, 255, 0.15)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
               }}
-              title="فتح التسجيل الأصلي في Google Drive"
+              title="فتح التسجيل الأصلي في نافذة مستقلة"
             >
               <ExternalLink size={13} />
               <span>فتح الملف</span>
@@ -210,17 +333,18 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
         </div>
       </div>
 
-      {/* الحالة 1: مشغل تضمين Google Drive */}
+      {/* الحالة 1: مشغل تضمين Google Drive المتوافق */}
       {isDriveAudio && useEmbedDrivePlayer ? (
         <div>
           <div style={{
             width: '100%',
-            height: '110px',
+            height: '140px',
             borderRadius: 'var(--radius-md)',
             overflow: 'hidden',
             background: '#040916',
-            border: '1px solid rgba(59, 130, 246, 0.2)',
+            border: '1px solid rgba(59, 130, 246, 0.25)',
             marginBottom: '0.75rem',
+            position: 'relative'
           }}>
             <iframe
               src={driveEmbedUrl}
@@ -229,22 +353,99 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
               allow="autoplay"
             />
           </div>
-          <p style={{ fontSize: '0.76rem', color: '#94a3b8', margin: 0, textAlign: 'center' }}>
-            💡 يتم تشغيل التسجيل الصوتي مباشرة عبر خوادم Google Drive الآمنة بتدفق عالي النقاء.
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', fontSize: '0.76rem', color: '#94a3b8' }}>
+            <span>💡 يتم التشغيل عبر مشغل Google Drive السحابي المتوافق بتدفق آمن.</span>
+            <button
+              onClick={() => setUseEmbedDrivePlayer(false)}
+              style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', textDecoration: 'underline', padding: 0, fontSize: '0.76rem' }}
+            >
+              الرجوع لمشغل المنصة المدمج
+            </button>
+          </div>
         </div>
       ) : (
-        /* الحالة 2: مشغل HTML5 المدمج الأنيق */
+        /* الحالة 2: مشغل المنصة المدمج الأنيق (HTML5) */
         <div>
-          {/* عنصر الصوت الخفي */}
-          {rawUrl && (
+          {/* عنصر الصوت للمنصة */}
+          {currentStreamUrl && (
             <audio
               ref={audioRef}
-              src={rawUrl}
+              key={currentStreamUrl}
+              src={currentStreamUrl}
+              preload="metadata"
               onLoadedMetadata={handleLoadedMetadata}
               onTimeUpdate={handleTimeUpdate}
-              onEnded={() => setIsPlaying(false)}
+              onEnded={() => {
+                setIsPlaying(false);
+                if (onEnded) onEnded();
+              }}
+              onError={handleAudioError}
+              onWaiting={() => setIsLoading(true)}
+              onPlaying={() => {
+                setIsLoading(false);
+                setIsPlaying(true);
+                setHasPlaybackError(false);
+              }}
+              onPause={() => setIsPlaying(false)}
             />
+          )}
+
+          {/* تنبيه ذكي عند تعذر البث المباشر مع خيار التبديل الفوري */}
+          {hasPlaybackError && (
+            <div style={{
+              background: 'rgba(239, 68, 68, 0.12)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              borderRadius: 'var(--radius-md)',
+              padding: '0.85rem 1rem',
+              marginBottom: '1rem',
+              fontSize: '0.82rem',
+              color: '#fecaca',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <AlertCircle size={20} color="#ef4444" style={{ flexShrink: 0 }} />
+                <div>
+                  <strong style={{ display: 'block', color: '#ffffff', marginBottom: '0.15rem' }}>
+                    تعذر البث الصوتي المباشر عبر المتصفح
+                  </strong>
+                  <span>
+                    {isDriveAudio 
+                      ? 'قد يرجع ذلك لقيود المشاركة في رابط Google Drive أو حظر ملفات تعريف الارتباط بالمتصفح.' 
+                      : 'تعذر تحميل الملف الصوتي من الرابط المحدد.'}
+                  </span>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                {isDriveAudio && (
+                  <button
+                    onClick={() => {
+                      setUseEmbedDrivePlayer(true);
+                      setHasPlaybackError(false);
+                    }}
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem', background: '#3b82f6', border: 'none' }}
+                  >
+                    التبديل إلى مشغل Google Drive المتوافق
+                  </button>
+                )}
+                {rawUrl && (
+                  <a
+                    href={sanitizeUrl(rawUrl)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn-outline"
+                    style={{ fontSize: '0.78rem', padding: '0.4rem 0.75rem', color: '#ffffff', borderColor: 'rgba(255, 255, 255, 0.2)' }}
+                  >
+                    <ExternalLink size={13} />
+                    <span>فتح الملف الأصلي</span>
+                  </a>
+                )}
+              </div>
+            </div>
           )}
 
           {/* محاكاة الأمواج الصوتية التفاعلية */}
@@ -276,7 +477,7 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
             <input
               type="range"
               min={0}
-              max={duration || 100}
+              max={duration > 0 ? duration : (durationMinutes * 60) || 100}
               value={currentTime}
               onChange={handleSeek}
               style={{
@@ -303,11 +504,7 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
             {/* زر إعادة التشغيل والتقديم */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <button
-                onClick={() => {
-                  if (audioRef.current) {
-                    audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10);
-                  }
-                }}
+                onClick={seekBackward}
                 className="btn btn-ghost"
                 style={{ color: '#cbd5e1', padding: '0.4rem', fontSize: '0.78rem' }}
                 title="إرجاع 10 ثوانٍ"
@@ -319,9 +516,10 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
               {/* زر التشغيل والإيقاف الكبير */}
               <button
                 onClick={togglePlay}
+                disabled={isLoading}
                 style={{
-                  width: '48px',
-                  height: '48px',
+                  width: '50px',
+                  height: '50px',
                   borderRadius: '50%',
                   background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
                   border: 'none',
@@ -329,23 +527,26 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  cursor: 'pointer',
+                  cursor: isLoading ? 'wait' : 'pointer',
                   boxShadow: '0 4px 14px rgba(37, 99, 235, 0.45)',
                   transition: 'transform 0.15s ease',
+                  opacity: isLoading ? 0.85 : 1,
                 }}
                 onMouseDown={(e) => (e.currentTarget.style.transform = 'scale(0.95)')}
                 onMouseUp={(e) => (e.currentTarget.style.transform = 'scale(1)')}
                 title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل التسجيل'}
               >
-                {isPlaying ? <Pause size={22} /> : <Play size={22} style={{ marginRight: '-2px' }} />}
+                {isLoading ? (
+                  <Loader2 size={22} className="spin" />
+                ) : isPlaying ? (
+                  <Pause size={22} />
+                ) : (
+                  <Play size={22} style={{ marginRight: '-2px' }} />
+                )}
               </button>
 
               <button
-                onClick={() => {
-                  if (audioRef.current) {
-                    audioRef.current.currentTime = Math.min(duration, audioRef.current.currentTime + 10);
-                  }
-                }}
+                onClick={seekForward}
                 className="btn btn-ghost"
                 style={{ color: '#cbd5e1', padding: '0.4rem', fontSize: '0.78rem' }}
                 title="تقديم 10 ثوانٍ"

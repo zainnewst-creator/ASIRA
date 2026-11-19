@@ -30,6 +30,15 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
     window.print();
   };
 
+  const getGradeDistinction = (score: number) => {
+    if (score >= 95) return 'تقدير ممتاز مع مرتبة الشرف';
+    if (score >= 90) return 'تقدير ممتاز';
+    if (score >= 80) return 'تقدير جيد جداً';
+    if (score >= 70) return 'تقدير جيد';
+    if (score >= 60) return 'تقدير مقبول';
+    return 'مستوفٍ لمتطلبات النجاح';
+  };
+
   return (
     <div className="modal-overlay" style={{ zIndex: 100 }}>
       <div 
@@ -197,7 +206,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
               {course.title}
             </h2>
             <div style={{ fontSize: '0.88rem', color: '#b45309', fontWeight: 700 }}>
-              رمز المقرر: {course.code} | بنسبة إنجاز: {totalScore}% (تقدير ممتاز مع مرتبة الشرف)
+              رمز المقرر: {course.code} | بنسبة إنجاز: {totalScore}% ({getGradeDistinction(totalScore)})
             </div>
           </div>
 

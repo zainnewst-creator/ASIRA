@@ -89,9 +89,51 @@ export const restorePlatformData = async (
   try {
     // استعادة الكورسات
     for (const c of pkg.collections.courses || []) {
-      const courseRef = doc(db, 'courses', c.id);
-      await setDoc(courseRef, c);
+      if (c.id) {
+        const courseRef = doc(db, 'courses', c.id);
+        await setDoc(courseRef, c, { merge: true });
+      }
     }
+
+    // استعادة الأبحاث
+    for (const r of pkg.collections.researches || []) {
+      if (r.id) {
+        const resRef = doc(db, 'researches', r.id);
+        await setDoc(resRef, r, { merge: true });
+      }
+    }
+
+    // استعادة آراء وتقييمات الطلاب
+    for (const t of pkg.collections.testimonials || []) {
+      if (t.id) {
+        const tRef = doc(db, 'testimonials', t.id);
+        await setDoc(tRef, t, { merge: true });
+      }
+    }
+
+    // استعادة الشهادات والدرجات المعتمدة
+    for (const g of pkg.collections.officialGrades || []) {
+      if (g.id) {
+        const gRef = doc(db, 'officialGrades', g.id);
+        await setDoc(gRef, g, { merge: true });
+      }
+    }
+
+    for (const cert of pkg.collections.certificates || []) {
+      if (cert.id) {
+        const certRef = doc(db, 'certificates', cert.id);
+        await setDoc(certRef, cert, { merge: true });
+      }
+    }
+
+    // استعادة سجل التدقيق
+    for (const logItem of pkg.collections.auditLogs || []) {
+      if (logItem.id) {
+        const logRef = doc(db, 'auditLogs', logItem.id);
+        await setDoc(logRef, logItem, { merge: true });
+      }
+    }
+
     return {
       success: true,
       message: 'تمت استعادة كافة البيانات الأكاديمية بنجاح وتثبيتها في قاعدة البيانات.',

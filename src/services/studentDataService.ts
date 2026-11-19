@@ -23,6 +23,9 @@ export interface ExamAttemptData {
   examId: string;
   courseId: string;
   studentUid: string;
+  studentName?: string;
+  studentUniversity?: string;
+  examTitle?: string;
   selectedAnswers: Record<string, string>;
   calculatedScore: number;
   examSubmitted: boolean;
@@ -33,6 +36,8 @@ export interface SubmissionData {
   assignmentId: string;
   courseId: string;
   studentUid: string;
+  studentName?: string;
+  studentUniversity?: string;
   assignmentTitle: string;
   driveFileUrl: string;
   status: string;
@@ -76,11 +81,42 @@ export const saveExamAttempt = async (
     studentUid,
   };
 
+  // حفظ فوري في LocalStorage لضمان الاستمرارية وعدم فقدان البيانات
+  try {
+    const key = `asira_exam_attempts_${studentUid}_${courseId}`;
+    const existingStr = localStorage.getItem(key);
+    const existing: ExamAttemptData[] = existingStr ? JSON.parse(existingStr) : [];
+    const idx = existing.findIndex((a) => a.examId === examData.examId);
+    if (idx >= 0) {
+      existing[idx] = data;
+    } else {
+      existing.push(data);
+    }
+    localStorage.setItem(key, JSON.stringify(existing));
+
+    // حفظ في السجل العام لجميع الطلاب لتمكين واجهة المشرف من القراءة الفورية
+    const allKey = 'asira_all_exam_attempts';
+    const allStr = localStorage.getItem(allKey);
+    const allData: Record<string, ExamAttemptData[]> = allStr ? JSON.parse(allStr) : {};
+    if (!allData[courseId]) allData[courseId] = [];
+    const allIdx = allData[courseId].findIndex(
+      (a) => a.studentUid === studentUid && a.examId === examData.examId
+    );
+    if (allIdx >= 0) {
+      allData[courseId][allIdx] = data;
+    } else {
+      allData[courseId].push(data);
+    }
+    localStorage.setItem(allKey, JSON.stringify(allData));
+  } catch {
+    // تجاهل أخطاء التخزين المحلي
+  }
+
   try {
     const docRef = doc(db, 'users', studentUid, 'examAttempts', docId);
     await setDoc(docRef, data);
   } catch (error) {
-    console.info('[StudentDataService] saveExamAttempt fallback:', data);
+    console.info('[StudentDataService] saveExamAttempt fallback to local:', data);
   }
 };
 
@@ -88,17 +124,38 @@ export const loadExamAttempts = async (
   studentUid: string,
   courseId: string
 ): Promise<ExamAttemptData[]> => {
+  let localAttempts: ExamAttemptData[] = [];
+  try {
+    const key = `asira_exam_attempts_${studentUid}_${courseId}`;
+    const existingStr = localStorage.getItem(key);
+    if (existingStr) {
+      localAttempts = JSON.parse(existingStr);
+    }
+  } catch {
+    localAttempts = [];
+  }
+
   try {
     const colRef = collection(db, 'users', studentUid, 'examAttempts');
     const q = query(colRef, where('courseId', '==', courseId));
     const snapshot = await getDocs(q);
     if (!snapshot.empty) {
-      return snapshot.docs.map((d) => d.data() as ExamAttemptData);
+      const fbAttempts = snapshot.docs.map((d) => d.data() as ExamAttemptData);
+      // دمج وتحديث التخزين المحلي
+      const mergedMap = new Map<string, ExamAttemptData>();
+      localAttempts.forEach((a) => mergedMap.set(a.examId, a));
+      fbAttempts.forEach((a) => mergedMap.set(a.examId, a));
+      const combined = Array.from(mergedMap.values());
+      try {
+        localStorage.setItem(`asira_exam_attempts_${studentUid}_${courseId}`, JSON.stringify(combined));
+      } catch {}
+      return combined;
     }
   } catch (error) {
-    console.info('[StudentDataService] loadExamAttempts fallback for', studentUid, courseId);
+    console.info('[StudentDataService] loadExamAttempts using local fallback for', studentUid, courseId);
   }
-  return [];
+
+  return localAttempts;
 };
 
 // ===================================================
@@ -117,11 +174,42 @@ export const saveSubmission = async (
     studentUid,
   };
 
+  // حفظ فوري في LocalStorage للتأكيد على ثبات التسليمات ورقم النسخة
+  try {
+    const key = `asira_submissions_${studentUid}_${courseId}`;
+    const existingStr = localStorage.getItem(key);
+    const existing: SubmissionData[] = existingStr ? JSON.parse(existingStr) : [];
+    const idx = existing.findIndex((s) => s.assignmentId === submission.assignmentId);
+    if (idx >= 0) {
+      existing[idx] = data;
+    } else {
+      existing.push(data);
+    }
+    localStorage.setItem(key, JSON.stringify(existing));
+
+    // حفظ في السجل العام لجميع التسليمات ليستطيع المدرس استعراضها وتصحيحها
+    const allKey = 'asira_all_submissions';
+    const allStr = localStorage.getItem(allKey);
+    const allData: Record<string, SubmissionData[]> = allStr ? JSON.parse(allStr) : {};
+    if (!allData[courseId]) allData[courseId] = [];
+    const allIdx = allData[courseId].findIndex(
+      (s) => s.studentUid === studentUid && s.assignmentId === submission.assignmentId
+    );
+    if (allIdx >= 0) {
+      allData[courseId][allIdx] = data;
+    } else {
+      allData[courseId].push(data);
+    }
+    localStorage.setItem(allKey, JSON.stringify(allData));
+  } catch {
+    // تجاهل أخطاء التخزين المحلي
+  }
+
   try {
     const docRef = doc(db, 'users', studentUid, 'submissions', docId);
     await setDoc(docRef, data);
   } catch (error) {
-    console.info('[StudentDataService] saveSubmission fallback:', data);
+    console.info('[StudentDataService] saveSubmission fallback to local:', data);
   }
 };
 
@@ -129,17 +217,37 @@ export const loadSubmissions = async (
   studentUid: string,
   courseId: string
 ): Promise<SubmissionData[]> => {
+  let localSubs: SubmissionData[] = [];
+  try {
+    const key = `asira_submissions_${studentUid}_${courseId}`;
+    const existingStr = localStorage.getItem(key);
+    if (existingStr) {
+      localSubs = JSON.parse(existingStr);
+    }
+  } catch {
+    localSubs = [];
+  }
+
   try {
     const colRef = collection(db, 'users', studentUid, 'submissions');
     const q = query(colRef, where('courseId', '==', courseId));
     const snapshot = await getDocs(q);
     if (!snapshot.empty) {
-      return snapshot.docs.map((d) => d.data() as SubmissionData);
+      const fbSubs = snapshot.docs.map((d) => d.data() as SubmissionData);
+      const mergedMap = new Map<string, SubmissionData>();
+      localSubs.forEach((s) => mergedMap.set(s.assignmentId, s));
+      fbSubs.forEach((s) => mergedMap.set(s.assignmentId, s));
+      const combined = Array.from(mergedMap.values());
+      try {
+        localStorage.setItem(`asira_submissions_${studentUid}_${courseId}`, JSON.stringify(combined));
+      } catch {}
+      return combined;
     }
   } catch (error) {
-    console.info('[StudentDataService] loadSubmissions fallback for', studentUid, courseId);
+    console.info('[StudentDataService] loadSubmissions using local fallback for', studentUid, courseId);
   }
-  return [];
+
+  return localSubs;
 };
 
 // ===================================================
@@ -247,8 +355,37 @@ export const loadAllStudentDataForCourse = async (
     completedLessons: {},
   };
 
+  // دمج البيانات المحفوظة محلياً لضمان الظهور الفوري في لوحة تحكم المشرف
   try {
-    // تسليمات التكليفات
+    const allSubsStr = localStorage.getItem('asira_all_submissions');
+    if (allSubsStr) {
+      const allSubs: Record<string, SubmissionData[]> = JSON.parse(allSubsStr);
+      const courseSubs = allSubs[courseId] || [];
+      courseSubs.forEach((sub) => {
+        if (!result.submissions[sub.studentUid]) {
+          result.submissions[sub.studentUid] = [];
+        }
+        result.submissions[sub.studentUid].push(sub);
+      });
+    }
+
+    const allExamsStr = localStorage.getItem('asira_all_exam_attempts');
+    if (allExamsStr) {
+      const allExams: Record<string, ExamAttemptData[]> = JSON.parse(allExamsStr);
+      const courseExams = allExams[courseId] || [];
+      courseExams.forEach((att) => {
+        if (!result.examAttempts[att.studentUid]) {
+          result.examAttempts[att.studentUid] = [];
+        }
+        result.examAttempts[att.studentUid].push(att);
+      });
+    }
+  } catch {
+    // تجاهل أخطاء التخزين المحلي
+  }
+
+  try {
+    // تسليمات التكليفات من Firebase
     const submissionsQuery = query(
       collectionGroup(db, 'submissions'),
       where('courseId', '==', courseId)
@@ -259,14 +396,21 @@ export const loadAllStudentDataForCourse = async (
       if (!result.submissions[data.studentUid]) {
         result.submissions[data.studentUid] = [];
       }
-      result.submissions[data.studentUid].push(data);
+      const existingIdx = result.submissions[data.studentUid].findIndex(
+        (s) => s.assignmentId === data.assignmentId
+      );
+      if (existingIdx >= 0) {
+        result.submissions[data.studentUid][existingIdx] = data;
+      } else {
+        result.submissions[data.studentUid].push(data);
+      }
     });
   } catch (error) {
     console.info('[StudentDataService] loadAllStudentDataForCourse submissions fallback for', courseId);
   }
 
   try {
-    // محاولات الاختبار
+    // محاولات الاختبار من Firebase
     const examsQuery = query(
       collectionGroup(db, 'examAttempts'),
       where('courseId', '==', courseId)
@@ -277,7 +421,14 @@ export const loadAllStudentDataForCourse = async (
       if (!result.examAttempts[data.studentUid]) {
         result.examAttempts[data.studentUid] = [];
       }
-      result.examAttempts[data.studentUid].push(data);
+      const existingIdx = result.examAttempts[data.studentUid].findIndex(
+        (a) => a.examId === data.examId
+      );
+      if (existingIdx >= 0) {
+        result.examAttempts[data.studentUid][existingIdx] = data;
+      } else {
+        result.examAttempts[data.studentUid].push(data);
+      }
     });
   } catch (error) {
     console.info('[StudentDataService] loadAllStudentDataForCourse examAttempts fallback for', courseId);

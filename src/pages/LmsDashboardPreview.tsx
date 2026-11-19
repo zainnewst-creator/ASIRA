@@ -25,6 +25,9 @@ import {
   savePracticalGrade as fbSavePracticalGrade,
   loadPracticalGrades as fbLoadPracticalGrades,
 } from '../services/studentDataService';
+import { logAuditEvent } from '../services/auditService';
+import { db } from '../services/firebaseConfig';
+import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore';
 import {
   GraduationCap,
   Users,
@@ -142,12 +145,13 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
       if (data.submissions && Object.keys(data.submissions).length > 0) {
         const fbSubmissions: MockStudentSubmission[] = [];
         Object.entries(data.submissions).forEach(([uid, subs]) => {
+          const enrolled = enrollments?.find((e) => e.studentUid === uid);
           subs.forEach((sub) => {
             fbSubmissions.push({
               id: sub.assignmentId || `sub-fb-${Date.now()}-${Math.random()}`,
               studentUid: uid,
-              studentName: uid,
-              university: 'باحث أكاديمي',
+              studentName: sub.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: sub.studentUniversity || enrolled?.university || 'باحث أكاديمي',
               assignmentTitle: sub.assignmentTitle,
               version: sub.version,
               driveFileUrl: sub.driveFileUrl,
@@ -182,13 +186,14 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
       if (data.examAttempts && Object.keys(data.examAttempts).length > 0) {
         const fbAttempts: MockExamAttemptForInstructor[] = [];
         Object.entries(data.examAttempts).forEach(([uid, attempts]) => {
+          const enrolled = enrollments?.find((e) => e.studentUid === uid);
           attempts.forEach((att) => {
             fbAttempts.push({
               id: `exam-att-${uid}-${att.examId}`,
               studentUid: uid,
-              studentName: uid,
-              university: 'باحث أكاديمي',
-              examTitle: att.examId,
+              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
+              examTitle: att.examTitle || att.examId,
               calculatedScore: att.calculatedScore,
               maxScore: 30,
               status: 'pending_review',
@@ -235,7 +240,41 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
     }).catch(() => { });
   }, [activeCourseId]);
 
-  // إضافة عملية إلى سجل التدقيق غير القابل للتعديل
+  // استرجاع سجلات التدقيق السحابية من Firestore لمدير المنصة
+  useEffect(() => {
+    if (activeRole !== 'admin') return;
+    const fetchCloudAuditLogs = async () => {
+      try {
+        const q = query(collection(db, 'auditLogs'), orderBy('timestamp', 'desc'), limit(50));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          const loaded: MockAuditLogItem[] = [];
+          snap.forEach((d) => {
+            const data = d.data();
+            loaded.push({
+              id: d.id,
+              timestamp: data.timestamp || '',
+              actorName: data.details?.actorName || (data.actorRole === 'admin' ? 'مدير المنصة' : 'مستخدم'),
+              actorRole: data.actorRole || 'مسجل بالمنصة',
+              action: data.actionType || 'إجراء أكاديمي',
+              details: typeof data.details?.details === 'string' ? data.details.details : (data.actionType || ''),
+            });
+          });
+          setAuditLogs((prev) => {
+            const map = new Map<string, MockAuditLogItem>();
+            loaded.forEach((l) => map.set(l.id, l));
+            prev.forEach((l) => map.set(l.id, l));
+            return Array.from(map.values());
+          });
+        }
+      } catch (err) {
+        console.info('[LmsDashboardPreview] Audit logs cloud sync fallback:', err);
+      }
+    };
+    fetchCloudAuditLogs();
+  }, [activeRole]);
+
+  // إضافة عملية إلى سجل التدقيق وحفظها في Firestore
   const appendAuditLog = (action: string, details: string) => {
     const actorName = activeRole === 'admin'
       ? 'مدير المنصة العام (Admin)'
@@ -257,6 +296,13 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
     };
 
     setAuditLogs((prev) => [newLog, ...prev]);
+
+    // الحفظ السحابي في Firestore
+    logAuditEvent(userUid || 'system', activeRole, action, 'platform', newLog.id, {
+      actorName,
+      details,
+      timestamp,
+    }).catch((err) => console.info('[AuditLog] Cloud write fallback:', err));
   };
 
   // 1. تحديث تكليف من قبل المدرس
@@ -318,6 +364,34 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
         examSubmitted: true,
         submittedAt: updated.submittedAt || new Date().toISOString(),
       }).catch(() => { });
+    }
+  };
+
+  // تسليم محاولة اختبار جديدة من قبل الطالب
+  const handleSubmitExamAttempt = (newAtt: MockExamAttemptForInstructor) => {
+    setExamAttempts((prev) => {
+      const exists = prev.some(
+        (a) => a.id === newAtt.id || (a.studentUid === newAtt.studentUid && a.examTitle === newAtt.examTitle)
+      );
+      if (exists) {
+        return prev.map((a) =>
+          (a.id === newAtt.id || (a.studentUid === newAtt.studentUid && a.examTitle === newAtt.examTitle)) ? newAtt : a
+        );
+      }
+      return [newAtt, ...prev];
+    });
+
+    if (newAtt.studentUid && activeCourseId) {
+      fbSaveExamAttempt(newAtt.studentUid, activeCourseId, {
+        examId: newAtt.examTitle || newAtt.id,
+        examTitle: newAtt.examTitle,
+        studentName: newAtt.studentName,
+        studentUniversity: newAtt.university,
+        selectedAnswers: {},
+        calculatedScore: newAtt.officialGrade ?? newAtt.calculatedScore ?? 0,
+        examSubmitted: true,
+        submittedAt: newAtt.submittedAt || new Date().toISOString(),
+      }).catch(() => {});
     }
   };
 
@@ -592,6 +666,7 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
               submissions={submissions}
               onSubmitAssignment={handleSubmitAssignment}
               examAttempts={examAttempts}
+              onSubmitExamAttempt={handleSubmitExamAttempt}
               curriculum={currentCurriculum}
               practicalGrades={practicalGrades}
               certRequests={certRequests}
