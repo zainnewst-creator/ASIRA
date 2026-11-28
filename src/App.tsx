@@ -10,6 +10,7 @@ import { ContactPage } from './pages/ContactPage';
 import { PoliciesPage } from './pages/PoliciesPage';
 import { LmsDashboardPreview } from './pages/LmsDashboardPreview';
 import { AuthModal } from './components/AuthModal';
+import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { Course, ResearchPaper, UserRole } from './types';
 import { INITIAL_COURSES, INITIAL_RESEARCHES, INITIAL_CURRICULA, MockCourseCurriculum, MockPendingEnrollment, MockCertificateRequest } from './data/mockData';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
@@ -21,6 +22,8 @@ export const App: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>('home');
   const [isDark, setIsDark] = useState<boolean>(false);
   const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
+  const [isVerifyCertOpen, setIsVerifyCertOpen] = useState<boolean>(false);
+  const [verifyCertInitialCode, setVerifyCertInitialCode] = useState<string>('');
   const [currentUser, setCurrentUser] = useState<{ uid?: string; name: string; role: UserRole; email: string } | null>(() => {
     try {
       const saved = localStorage.getItem('asira_current_user');
@@ -272,15 +275,20 @@ export const App: React.FC = () => {
     notes?: string
   ) => {
     setCertRequests((prev) => {
+      const targetReq = prev.find((c) => c.id === id);
+      const issuedDate = new Date().toISOString().split('T')[0];
+      const finalCode = code || targetReq?.verificationCode || `ASIRA-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const finalPdfUrl = pdfUrl || targetReq?.signedPdfUrl || '';
+
       const next = prev.map((c) =>
         c.id === id
           ? {
               ...c,
               status,
-              verificationCode: code || c.verificationCode,
+              verificationCode: status === 'issued' ? finalCode : (code || c.verificationCode),
               signedPdfUrl: pdfUrl || c.signedPdfUrl,
               adminNotes: notes !== undefined ? notes : c.adminNotes,
-              issuedAt: status === 'issued' ? new Date().toISOString().split('T')[0] : c.issuedAt,
+              issuedAt: status === 'issued' ? issuedDate : c.issuedAt,
             }
           : c
       );
@@ -290,11 +298,25 @@ export const App: React.FC = () => {
       try {
         setDoc(doc(db, 'certRequests', id), {
           status,
-          ...(code !== undefined ? { verificationCode: code } : {}),
+          ...(status === 'issued' ? { verificationCode: finalCode, issuedAt: issuedDate } : (code !== undefined ? { verificationCode: code } : {})),
           ...(pdfUrl !== undefined ? { signedPdfUrl: pdfUrl } : {}),
           ...(notes !== undefined ? { adminNotes: notes } : {}),
-          ...(status === 'issued' ? { issuedAt: new Date().toISOString().split('T')[0] } : {})
         }, { merge: true });
+
+        // نشر سجل التحقق العام في مجموعة certificates عند الإصدار النهائي
+        if (status === 'issued' && targetReq) {
+          setDoc(doc(db, 'certificates', id), {
+            certId: id,
+            studentUid: targetReq.studentUid,
+            studentName: targetReq.studentName,
+            courseId: targetReq.courseId,
+            courseTitle: targetReq.courseTitle,
+            issueDate: issuedDate,
+            status: 'issued',
+            verificationCode: finalCode,
+            signedPdfDriveUrl: finalPdfUrl,
+          }, { merge: true });
+        }
       } catch {}
       return next;
     });
@@ -776,6 +798,10 @@ export const App: React.FC = () => {
         onOpenAuth={() => setIsAuthOpen(true)}
         currentUser={currentUser}
         onLogout={handleLogout}
+        onOpenVerifyCert={() => {
+          setVerifyCertInitialCode('');
+          setIsVerifyCertOpen(true);
+        }}
       />
 
       {/* محتوى الصفحة النشطة */}
@@ -855,7 +881,20 @@ export const App: React.FC = () => {
       </main>
 
       {/* التذييل */}
-      <Footer onNavigate={(tab) => setCurrentTab(tab)} />
+      <Footer
+        onNavigate={(tab) => setCurrentTab(tab)}
+        onOpenVerifyCert={() => {
+          setVerifyCertInitialCode('');
+          setIsVerifyCertOpen(true);
+        }}
+      />
+
+      {/* نافذة التحقق العام من الشهادات الأكاديمية */}
+      <CertificateVerificationModal
+        isOpen={isVerifyCertOpen}
+        onClose={() => setIsVerifyCertOpen(false)}
+        initialCode={verifyCertInitialCode}
+      />
 
       {/* نافذة تسجيل الدخول وحماية الصلاحيات */}
       <AuthModal

@@ -24,7 +24,8 @@ import {
   UserCheck,
   Archive,
   Check,
-  X
+  X,
+  Download
 } from 'lucide-react';
 import { 
   INITIAL_COURSES,
@@ -800,6 +801,52 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
     if (onLogAudit) {
       onLogAudit('حذف اختبار', `تم حذف الاختبار "${exTitle}"`);
     }
+  };
+
+  // 11. تصدير كشف الدرجات الأكاديمية بصيغة CSV المتوافقة مع Microsoft Excel واللغة العربية
+  const handleExportGradesCSV = () => {
+    const headers = [
+      'اسم الطالب',
+      'البريد الإلكتروني',
+      'الجامعة',
+      'التخصص',
+      'التكليفات المصححة (درجة)',
+      'الاختبارات النظرية (درجة)',
+      'الامتحان العملي (50)',
+      'المجموع التراكمي',
+      'الحالة',
+    ];
+    const rows = courseApprovedStudents.map((st) => {
+      const stSubs = submissions.filter((s) => s.studentUid === st.studentUid && s.status === 'graded');
+      const assigScore = stSubs.reduce((acc, s) => acc + (s.grade || 0), 0);
+      const stExams = examAttempts.filter((a) => a.studentUid === st.studentUid);
+      const examScore = stExams[0]?.officialGrade ?? stExams[0]?.calculatedScore ?? 0;
+      const practicalEntry = practicalGrades[st.studentUid] || practicalGrades[st.id];
+      const practicalScore = practicalEntry?.score ?? 0;
+      const total = assigScore + examScore + practicalScore;
+      const passing = total >= (currentCourse?.passingScore || 70) ? 'ناجح' : 'قيد المتابعة';
+      return [
+        st.studentName || '',
+        st.studentEmail || '',
+        st.university || '',
+        st.specialty || '',
+        String(assigScore),
+        String(examScore),
+        String(practicalScore),
+        String(total),
+        passing,
+      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+    });
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `grades_${currentCourse?.code || 'course'}_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -2024,6 +2071,15 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
                             <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
                               <button
+                                onClick={() => setExamSummaryModal(ex)}
+                                className="btn btn-outline"
+                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                title="معاينة تفاصيل وأسئلة الاختبار"
+                              >
+                                <Eye size={12} />
+                                <span>معاينة</span>
+                              </button>
+                              <button
                                 onClick={() => handleDeleteExam(mod.id, ex.id, ex.title)}
                                 className="btn btn-ghost"
                                 style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
@@ -2383,13 +2439,24 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 متابعة دقيقة لنسبة مشاهدة المحاضرات، تسليمات التكليفات، درجات الاختبارات والامتحان العملي لكل طالب مسجل.
               </p>
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
               <span className="badge badge-primary">
                 👥 المسجلون: {courseApprovedStudents.length}
               </span>
               <span className="badge badge-emerald">
                 📚 المحاضرات: {curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) || currentCourse?.totalLessonsCount || 0}
               </span>
+              {courseApprovedStudents.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportGradesCSV}
+                  className="btn btn-outline"
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  <Download size={14} />
+                  <span>تصدير الدرجات (CSV)</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3122,6 +3189,21 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               )}
 
               <div>
+                <label htmlFor="new-lesson-duration" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>مدة الدرس (بالدقائق)</label>
+                <input
+                  id="new-lesson-duration"
+                  name="newLessonDuration"
+                  type="number"
+                  min={1}
+                  max={600}
+                  value={newLessonDuration}
+                  onChange={(e) => setNewLessonDuration(Number(e.target.value))}
+                  placeholder="مثال: 15"
+                  style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
+                />
+              </div>
+
+              <div>
                 <label htmlFor="new-lesson-drive" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>رابط سلايدات وملاحظات Google Drive (PDF)</label>
                 <input
                   id="new-lesson-drive"
@@ -3401,6 +3483,73 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 <button type="submit" className="btn btn-primary"><Save size={15} /><span>حفظ ونشر الاختبار للطلاب</span></button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة معاينة ملخص وتفاصيل الاختبار المحفوظ */}
+      {examSummaryModal && (
+        <div className="modal-overlay">
+          <div className="modal-content" style={{ maxWidth: '680px', maxHeight: '85vh', overflowY: 'auto' }}>
+            <button onClick={() => setExamSummaryModal(null)} className="btn btn-ghost" style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}>✕</button>
+            <div style={{ marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.85rem' }}>
+              <span className="badge badge-gold" style={{ marginBottom: '0.4rem' }}>
+                {examSummaryModal.examType === 'quiz' ? 'كويز سريع' : examSummaryModal.examType === 'theory' ? 'نظري Mid-Term' : 'امتحان شامل'}
+              </span>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.25rem 0' }}>{examSummaryModal.title}</h3>
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.4rem' }}>
+                <span>⏱️ المدة: <strong>{examSummaryModal.durationMinutes} دقيقة</strong></span>
+                <span>🏆 الدرجة: <strong>{examSummaryModal.maxScore} درجة</strong></span>
+                <span>📝 عدد الأسئلة: <strong>{examSummaryModal.questions?.length || 0} سؤال</strong></span>
+              </div>
+            </div>
+
+            {(!examSummaryModal.questions || examSummaryModal.questions.length === 0) ? (
+              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', background: 'var(--bg-main)', borderRadius: 'var(--radius-md)' }}>
+                لا توجد أسئلة مضافة في هذا الاختبار بعد.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                {examSummaryModal.questions.map((q, qIdx) => (
+                  <div key={q.id || qIdx} style={{ padding: '0.85rem', background: 'var(--bg-main)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <strong style={{ fontSize: '0.92rem' }}>{qIdx + 1}. {q.text}</strong>
+                      <span className="badge badge-primary" style={{ fontSize: '0.72rem' }}>{q.points} درجات</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.4rem' }}>
+                      {(q.options || []).map((opt, optIdx) => {
+                        const isCorrect = q.correctIndex === optIdx;
+                        const label = ['أ', 'ب', 'ج', 'د'][optIdx] || String(optIdx + 1);
+                        return (
+                          <div
+                            key={optIdx}
+                            style={{
+                              padding: '0.45rem 0.65rem',
+                              borderRadius: 'var(--radius-sm)',
+                              fontSize: '0.82rem',
+                              border: isCorrect ? '1.5px solid #10b981' : '1px solid var(--border-color)',
+                              background: isCorrect ? 'rgba(16, 185, 129, 0.12)' : 'var(--bg-card)',
+                              color: isCorrect ? '#047857' : 'var(--text-main)',
+                              fontWeight: isCorrect ? 700 : 400,
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <span>{label}) {opt}</span>
+                            {isCorrect && <span>✓ الإجابة الصحيحة</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+              <button type="button" onClick={() => setExamSummaryModal(null)} className="btn btn-primary">إغلاق المعاينة</button>
+            </div>
           </div>
         </div>
       )}

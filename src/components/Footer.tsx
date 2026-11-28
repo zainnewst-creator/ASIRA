@@ -3,9 +3,10 @@ import { ShieldCheck, Mail, Send, Award, Users } from 'lucide-react';
 
 interface FooterProps {
   onNavigate: (tab: string) => void;
+  onOpenVerifyCert?: () => void;
 }
 
-export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
+export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenVerifyCert }) => {
   return (
     <footer className="footer">
       <div className="container">
@@ -66,6 +67,18 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
                   تواصل معنا وقنوات الدعم
                 </a>
               </li>
+              {onOpenVerifyCert && (
+                <li>
+                  <a
+                    href="#verify-certificate"
+                    onClick={(e) => { e.preventDefault(); onOpenVerifyCert(); }}
+                    style={{ color: '#34d399', display: 'inline-flex', alignItems: 'center', gap: '0.35rem', fontWeight: 600 }}
+                  >
+                    <ShieldCheck size={15} />
+                    <span>التحقق من صحة الشهادات</span>
+                  </a>
+                </li>
+              )}
             </ul>
           </div>
 

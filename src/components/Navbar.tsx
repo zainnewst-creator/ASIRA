@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, LogOut } from 'lucide-react';
+import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, LogOut, ShieldCheck } from 'lucide-react';
 
 interface NavbarProps {
   currentTab: string;
@@ -9,6 +9,7 @@ interface NavbarProps {
   onOpenAuth: () => void;
   currentUser?: { name: string; role: string } | null;
   onLogout?: () => void;
+  onOpenVerifyCert?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -19,6 +20,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuth,
   currentUser,
   onLogout,
+  onOpenVerifyCert,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -109,6 +111,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                 تواصل معنا
               </a>
             </li>
+            {onOpenVerifyCert && (
+              <li>
+                <a
+                  href="#verify-cert"
+                  className="nav-link"
+                  onClick={(e) => { e.preventDefault(); setIsMobileMenuOpen(false); onOpenVerifyCert(); }}
+                  id="nav-link-verify-cert"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', color: 'var(--accent-emerald)' }}
+                >
+                  <ShieldCheck size={15} />
+                  <span>التحقق من الشهادات</span>
+                </a>
+              </li>
+            )}
           </ul>
         </nav>
 
@@ -233,6 +249,16 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               تواصل معنا
             </button>
+            {onOpenVerifyCert && (
+              <button
+                onClick={() => { setIsMobileMenuOpen(false); onOpenVerifyCert(); }}
+                className="btn btn-ghost"
+                style={{ justifyContent: 'flex-start', padding: '0.65rem 1rem', fontSize: '0.92rem', color: 'var(--accent-emerald)' }}
+              >
+                <ShieldCheck size={16} />
+                <span>التحقق من الشهادات الأكاديمية</span>
+              </button>
+            )}
           </div>
 
           <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem' }}>

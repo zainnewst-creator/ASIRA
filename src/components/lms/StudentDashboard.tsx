@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   BookOpen, 
   CheckCircle2, 
@@ -112,11 +112,74 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [submittedAssignmentIds, setSubmittedAssignmentIds] = useState<string[]>([]);
   const [completedExamIds, setCompletedExamIds] = useState<string[]>([]);
 
-  // تكليف الطالب الحالي
-  const studentSubmission = submissions.find((s) => s.studentUid === studentUid);
+  // استخراج وإدارة كافة التكليفات والاختبارات في المقرر (دعم التعددية)
+  const allAssignments = useMemo(() => (curriculum.modules || []).flatMap((m) => m.assignments || []), [curriculum]);
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState<string | null>(null);
+  const currentAssignment = allAssignments.find((a) => a.id === selectedAssignmentId) || allAssignments[0];
 
-  // محاولة اختبار الطالب الحالي
-  const studentExamAttempt = examAttempts.find((a) => a.studentUid === studentUid);
+  const allExams = useMemo(() => (curriculum.modules || []).flatMap((m) => m.exams || []), [curriculum]);
+  const [selectedExamId, setSelectedExamId] = useState<string | null>(null);
+  const currentExam = allExams.find((e) => e.id === selectedExamId) || allExams[0];
+
+  // تكليف الطالب الحالي (المطابق للتكليف المختار أو الأول)
+  const studentSubmission =
+    submissions.find(
+      (s) =>
+        s.studentUid === studentUid &&
+        currentAssignment &&
+        (s.id === currentAssignment.id ||
+          s.assignmentTitle === currentAssignment.title ||
+          s.assignmentTitle.includes(currentAssignment.title))
+    ) || (!currentAssignment ? submissions.find((s) => s.studentUid === studentUid) : undefined);
+
+  // محاولة اختبار الطالب الحالي (المطابقة للاختبار المختار أو الأول)
+  const studentExamAttempt =
+    examAttempts.find(
+      (a) =>
+        a.studentUid === studentUid &&
+        currentExam &&
+        (a.examTitle === currentExam.title ||
+          a.examTitle === currentExam.id ||
+          a.examTitle.includes(currentExam.title))
+    ) || (!currentExam ? examAttempts.find((a) => a.studentUid === studentUid) : undefined);
+
+  // سجل محاولات الاختبار وحد المحاولات وفترة الانتظار (E7)
+  const EXAM_COOLDOWN_MS = 5 * 60 * 1000; // 5 دقائق انتظار بين المحاولات
+  const maxExamAttempts = (currentExam as any)?.maxAttempts || 2;
+  const attemptHistoryKey = `asira_exam_history_${studentUid}_${selectedCourseId || 'none'}_${currentExam?.id || 'default'}`;
+  const [examAttemptTimestamps, setExamAttemptTimestamps] = useState<number[]>([]);
+  const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(attemptHistoryKey);
+      if (saved) {
+        setExamAttemptTimestamps(JSON.parse(saved));
+      } else if (studentExamAttempt) {
+        setExamAttemptTimestamps([Date.now() - EXAM_COOLDOWN_MS]);
+      } else {
+        setExamAttemptTimestamps([]);
+      }
+    } catch {
+      setExamAttemptTimestamps([]);
+    }
+  }, [attemptHistoryKey, studentExamAttempt]);
+
+  useEffect(() => {
+    const updateCooldown = () => {
+      if (examAttemptTimestamps.length === 0) {
+        setCooldownSeconds(0);
+        return;
+      }
+      const lastTs = examAttemptTimestamps[examAttemptTimestamps.length - 1];
+      const elapsed = Date.now() - lastTs;
+      const remaining = Math.max(0, Math.ceil((EXAM_COOLDOWN_MS - elapsed) / 1000));
+      setCooldownSeconds(remaining);
+    };
+    updateCooldown();
+    const interval = setInterval(updateCooldown, 1000);
+    return () => clearInterval(interval);
+  }, [examAttemptTimestamps]);
 
   // حالة مشغل الدروس ومتابعة المحاضرات المكتملة
   const [currentModuleIndex, setCurrentModuleIndex] = useState(0);
@@ -204,8 +267,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   // حالة الاختبار التفاعلي والأسئلة (تبدأ نظيفة تماماً لكل طالب ومقرر)
   const [examSubmitted, setExamSubmitted] = useState<boolean>(Boolean(studentExamAttempt));
+  const [startedExamIds, setStartedExamIds] = useState<string[]>([]);
+  const currentExamKey = currentExam?.id || 'default';
+  const isCurrentExamStarted = startedExamIds.includes(currentExamKey);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
-  const [examTimer, setExamTimer] = useState<number>(30 * 60); // 30 دقيقة كاملة ونظيفة
+  const [examTimer, setExamTimer] = useState<number>((currentExam?.durationMinutes || 30) * 60);
   const [examCalculatedScore, setExamCalculatedScore] = useState<number>(studentExamAttempt?.calculatedScore || 0);
   const [examMaxScoreVal, setExamMaxScoreVal] = useState<number>(30);
   // تتبع ما إذا تم تحميل بيانات الاختبار من Firebase
@@ -269,18 +335,20 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }).catch(() => {});
   }, [studentUid, selectedCourseId]);
 
-  // إعادة ضبط حالة الاختبار والتكليف بدقة عند تبديل الطالب أو المقرر
+  // إعادة ضبط حالة الاختبار والتكليف بدقة عند تبديل الطالب أو المقرر أو الاختبار المختار
   useEffect(() => {
+    const durationSec = (currentExam?.durationMinutes || 30) * 60;
     if (studentExamAttempt) {
       setExamSubmitted(true);
       setExamCalculatedScore(studentExamAttempt.officialGrade ?? studentExamAttempt.calculatedScore ?? 0);
+      setExamMaxScoreVal(currentExam?.maxScore || studentExamAttempt.maxScore || 30);
     } else {
       setExamSubmitted(false);
       setExamCalculatedScore(0);
       setSelectedAnswers({});
-      setExamTimer(30 * 60);
+      setExamTimer(durationSec);
     }
-  }, [studentExamAttempt, selectedCourseId, studentUid]);
+  }, [studentExamAttempt, selectedCourseId, studentUid, currentExam?.id]);
 
   useEffect(() => {
     if (studentSubmission?.driveFileUrl) {
@@ -289,59 +357,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setAssignmentInputLink('');
       setStudentNotesInput('');
     }
-  }, [studentSubmission, selectedCourseId, studentUid]);
+  }, [studentSubmission, selectedCourseId, studentUid, currentAssignment?.id]);
 
-  // استخراج أسئلة الاختبار ديناميكياً من المنهج
-  const allExams = curriculum.modules.flatMap((m) => m.exams || []);
-  const currentExam = allExams[0];
+  // استخراج أسئلة الاختبار ديناميكياً من الاختبار المختار حالياً
   const examQuestions = currentExam?.questions || [];
-  const dynamicMaxScore = examQuestions.reduce((sum, q) => sum + q.points, 0) || 30;
+  const dynamicMaxScore = examQuestions.reduce((sum, q) => sum + q.points, 0) || currentExam?.maxScore || 30;
 
-  // تسليم الاختبار التفاعلي - يفتح الدرس الجديد فوراً
-  const handleExamSubmit = () => {
-    let score = 0;
-    if (examQuestions.length > 0) {
-      examQuestions.forEach((q) => {
-        if (selectedAnswers[q.id] === String(q.correctIndex)) {
-          score += q.points;
-        }
-      });
-    } else {
-      // Fallback للأسئلة القديمة الثابتة
-      if (selectedAnswers.q1 === 'A') score += 10;
-      if (selectedAnswers.q2 === 'A') score += 10;
-      if (selectedAnswers.q3 === 'A') score += 10;
-    }
-
-    const firstExam = currentExam || curriculum.modules.flatMap((m) => m.exams || [])[0];
-    if (firstExam?.id) {
-      setCompletedExamIds((prev) => Array.from(new Set([...prev, firstExam.id])));
-    }
-
-    setExamCalculatedScore(score);
-    setExamMaxScoreVal(dynamicMaxScore);
-    setExamSubmitted(true);
-
-    // حفظ في Firebase
-    if (studentUid && selectedCourseId) {
-      saveExamAttempt(studentUid, selectedCourseId, {
-        examId: firstExam?.id || 'exam-1',
-        examTitle: firstExam?.title || 'الاختبار النظري',
-        studentName,
-        selectedAnswers,
-        calculatedScore: score,
-        examSubmitted: true,
-        submittedAt: new Date().toISOString(),
-      }).catch(() => {});
-    }
-
-    if (onLogAudit) {
-      onLogAudit('تسليم اختبار نظري', `قام الطالب (${studentName}) بتسليم محاولة اختبار وحصل مبدئياً على ${score}/${dynamicMaxScore} وتم فتح الدرس التالي فوراً`);
-    }
-  };
-
-  // تسليم تلقائي عند نفاد الوقت المحدد للاختبار - يفتح الدرس الجديد فوراً
-  const handleAutoSubmitOnTimeOut = () => {
+  // تنفيذ تسليم الاختبار (موحد للتسليم اليدوي والتلقائي) + تسجيل وقت المحاولة
+  const submitExamCore = (isTimeout: boolean) => {
     let score = 0;
     if (examQuestions.length > 0) {
       examQuestions.forEach((q) => {
@@ -355,21 +378,33 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       if (selectedAnswers.q3 === 'A') score += 10;
     }
 
-    const firstExam = currentExam || curriculum.modules.flatMap((m) => m.exams || [])[0];
-    if (firstExam?.id) {
-      setCompletedExamIds((prev) => Array.from(new Set([...prev, firstExam.id])));
+    const targetExam = currentExam || allExams[0];
+    if (targetExam?.id) {
+      setCompletedExamIds((prev) => Array.from(new Set([...prev, targetExam.id])));
     }
 
     setExamCalculatedScore(score);
     setExamMaxScoreVal(dynamicMaxScore);
     setExamSubmitted(true);
-    alert('⏱️ انتهى وقت الاختبار المحدد تماماً! تم تسليم إجاباتك تلقائياً للحفاظ على نتيجتك وتم فتح المحاضرة التالية لك.');
+
+    // تسجيل الطابع الزمني للمحاولة في سجل المحاولات (تطبيق حد المحاولات وفترة الانتظار)
+    setExamAttemptTimestamps((prev) => {
+      const next = [...prev, Date.now()];
+      try {
+        localStorage.setItem(attemptHistoryKey, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    if (isTimeout) {
+      alert('⏱️ انتهى وقت الاختبار المحدد تماماً! تم تسليم إجاباتك تلقائياً للحفاظ على نتيجتك وتم فتح المحاضرة التالية لك.');
+    }
 
     // حفظ في Firebase
     if (studentUid && selectedCourseId) {
       saveExamAttempt(studentUid, selectedCourseId, {
-        examId: firstExam?.id || 'exam-1',
-        examTitle: firstExam?.title || 'الاختبار النظري',
+        examId: targetExam?.id || 'exam-1',
+        examTitle: targetExam?.title || 'الاختبار النظري',
         studentName,
         selectedAnswers,
         calculatedScore: score,
@@ -379,13 +414,28 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
 
     if (onLogAudit) {
-      onLogAudit('تسليم اختبار تلقائي لانتهاء الوقت', `تم تسليم اختبار الطالب (${studentName}) تلقائياً وحصل على ${score}/${dynamicMaxScore}`);
+      onLogAudit(
+        isTimeout ? 'تسليم اختبار تلقائي لانتهاء الوقت' : 'تسليم اختبار نظري',
+        `قام الطالب (${studentName}) بتسليم محاولة (${targetExam?.title || 'الاختبار النظري'}) وحصل مبدئياً على ${score}/${dynamicMaxScore}`
+      );
     }
   };
 
-  // مؤقت الاختبار التنازلي التفاعلي
+  const handleExamSubmit = () => submitExamCore(false);
+  const handleAutoSubmitOnTimeOut = () => submitExamCore(true);
+
+  const handleRetakeExam = () => {
+    if (examAttemptTimestamps.length >= maxExamAttempts) return;
+    if (cooldownSeconds > 0) return;
+    setExamSubmitted(false);
+    setExamCalculatedScore(0);
+    setSelectedAnswers({});
+    setExamTimer((currentExam?.durationMinutes || 30) * 60);
+  };
+
+  // مؤقت الاختبار التنازلي التفاعلي (يعمل فقط بعد نقر الطالب على بدء الاختبار)
   useEffect(() => {
-    if (activeTab === 'exam' && !examSubmitted && examTimer > 0) {
+    if (activeTab === 'exam' && !examSubmitted && isCurrentExamStarted && examTimer > 0) {
       const timer = setInterval(() => {
         setExamTimer((prev) => {
           if (prev <= 1) {
@@ -398,7 +448,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       }, 1000);
       return () => clearInterval(timer);
     }
-  }, [activeTab, examSubmitted, examTimer]);
+  }, [activeTab, examSubmitted, isCurrentExamStarted, examTimer]);
 
   const formatTimer = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -477,11 +527,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     (mod.exams || []).forEach((ex, eIdx) => {
       const isCompleted =
         completedExamIds.includes(ex.id) ||
-        examSubmitted ||
         examAttempts.some((a) => {
           if (a.studentUid !== studentUid) return false;
           const titleMatch =
             a.examTitle === ex.title ||
+            a.examTitle === ex.id ||
             a.examTitle.includes(ex.title) ||
             ex.title.includes(a.examTitle);
           return (
@@ -540,9 +590,47 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const isCurrentLessonLocked = currentFlattenedLesson?.isLocked || false;
   const currentLessonPrerequisite = currentFlattenedLesson?.prerequisiteTitle || '';
 
-  // حساب نسبة التقدم في الكورس
-  const totalLessonsCount = curriculum.modules.reduce((sum, m) => sum + m.lessons.length, 0);
-  const progressPercentage = Math.round((completedLessonIds.length / (totalLessonsCount || 1)) * 100);
+  // حساب نسبة التقدم الشاملة في الكورس (المحاضرات + التكليفات + الاختبارات)
+  const totalCourseItemsCount = flattenedCourseItems.length;
+  const completedCourseItemsCount = flattenedCourseItems.filter((item) => item.isCompleted).length;
+  const progressPercentage = totalCourseItemsCount > 0
+    ? Math.round((completedCourseItemsCount / totalCourseItemsCount) * 100)
+    : 0;
+  const isAllCourseCompleted = totalCourseItemsCount > 0 && completedCourseItemsCount === totalCourseItemsCount;
+
+  // دالة موحدة للتنقل إلى العنصر التالي في المنهج (درس، تكليف، أو اختبار)
+  const navigateToNextCourseItem = (currentType: 'lesson' | 'assignment' | 'exam', currentId?: string) => {
+    const idx = currentId
+      ? flattenedCourseItems.findIndex((f) => f.type === currentType && f.id === currentId)
+      : -1;
+    const nextItem = idx >= 0
+      ? flattenedCourseItems[idx + 1]
+      : flattenedCourseItems.find((f) => !f.isCompleted && !f.isLocked) || flattenedCourseItems[0];
+
+    if (!nextItem) {
+      if (isAllCourseCompleted) {
+        setActiveTab('transcript');
+      }
+      return;
+    }
+
+    if (nextItem.isLocked) {
+      setLockedNotice(`🔒 العنصر التالي ("${nextItem.title}") مقفل حالياً. المتطلب: "${nextItem.prerequisiteTitle || 'المتطلب السابق'}".`);
+      return;
+    }
+
+    if (nextItem.type === 'lesson') {
+      setCurrentModuleIndex(nextItem.moduleIndex);
+      setCurrentLessonIndex(nextItem.subIndex);
+      setActiveTab('learn');
+    } else if (nextItem.type === 'assignment') {
+      setSelectedAssignmentId(nextItem.id);
+      setActiveTab('assignments');
+    } else if (nextItem.type === 'exam') {
+      setSelectedExamId(nextItem.id);
+      setActiveTab('exam');
+    }
+  };
 
   // تبديل الكورس النشط
   const handleSelectCourse = (id: string) => {
@@ -580,10 +668,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       return;
     }
 
-    // استخراج التكليف المرتبط في مديول الكورس
-    const firstAsg = curriculum.modules.flatMap((m) => m.assignments || [])[0];
-    const targetTitle = firstAsg?.title || studentSubmission?.assignmentTitle || 'صياغة بروتوكول بحثي بنظام PICO وتحديد الفرضيات';
-    const targetId = firstAsg?.id || 'asg-1';
+    // استخراج التكليف المختار أو المرتبط في مديول الكورس
+    const targetAsg = currentAssignment || allAssignments[0];
+    const targetTitle = targetAsg?.title || studentSubmission?.assignmentTitle || 'صياغة بروتوكول بحثي بنظام PICO وتحديد الفرضيات';
+    const targetId = targetAsg?.id || 'asg-1';
 
     const nextVersion = studentSubmission ? (studentSubmission.version || 1) + 1 : 1;
     const now = new Date();
@@ -600,7 +688,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       driveFileUrl: assignmentInputLink.trim(),
       submittedAt: formattedDate,
       status: 'submitted',
-      maxScore: studentSubmission?.maxScore || firstAsg?.maxScore || 20,
+      maxScore: studentSubmission?.maxScore || targetAsg?.maxScore || 20,
       grade: undefined,
       instructorFeedback: undefined,
       revisionNotes: studentNotesInput ? `ملاحظة الطالب: ${studentNotesInput}` : undefined,
@@ -640,9 +728,27 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     setTimeout(() => setSubmitSuccessNotice(false), 6000);
   };
 
-  // درجات السجل الأكاديمي
-  const assignmentScore = studentSubmission?.grade !== undefined ? studentSubmission.grade : 0;
-  const examScore = studentExamAttempt?.officialGrade !== undefined ? studentExamAttempt.officialGrade : (examSubmitted ? examCalculatedScore : 0);
+  // درجات السجل الأكاديمي الشاملة لجميع التكليفات والاختبارات في الكورس
+  const assignmentScore = useMemo(() => {
+    const matching = submissions.filter(
+      (s) => s.studentUid === studentUid && (allAssignments.length === 0 || allAssignments.some((a) => s.assignmentTitle === a.title || s.assignmentTitle.includes(a.title)))
+    );
+    if (matching.length > 0) {
+      return matching.reduce((sum, s) => sum + (s.grade !== undefined ? s.grade : 0), 0);
+    }
+    return studentSubmission?.grade !== undefined ? studentSubmission.grade : 0;
+  }, [submissions, studentUid, allAssignments, studentSubmission]);
+
+  const examScore = useMemo(() => {
+    const matching = examAttempts.filter(
+      (a) => a.studentUid === studentUid && (allExams.length === 0 || allExams.some((e) => a.examTitle === e.title || a.examTitle === e.id || a.examTitle.includes(e.title)))
+    );
+    if (matching.length > 0) {
+      return matching.reduce((sum, a) => sum + (a.officialGrade !== undefined ? a.officialGrade : (a.calculatedScore || 0)), 0);
+    }
+    return studentExamAttempt?.officialGrade !== undefined ? studentExamAttempt.officialGrade : (examSubmitted ? examCalculatedScore : 0);
+  }, [examAttempts, studentUid, allExams, studentExamAttempt, examSubmitted, examCalculatedScore]);
+
   const practicalScore = practicalGrades[studentUid]?.score || 0;
   const totalScore = assignmentScore + examScore + practicalScore;
 
@@ -1114,37 +1220,51 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <button
                 onClick={() => {
                   if (currentLesson && !completedLessonIds.includes(currentLesson.id)) {
-                    setLockedNotice(`🔒 للتقدم للدرس التالي، يرجى إكمال الدرس الحالي ("${currentLesson.title}") أولاً بالضغط على زر "تحديد كمكتمل".`);
+                    setLockedNotice(`🔒 للتقدم للعنصر التالي، يرجى إكمال الدرس الحالي ("${currentLesson.title}") أولاً بالضغط على زر "تحديد كمكتمل".`);
                     return;
                   }
-
-                  if (currentLessonIndex < currentModule.lessons.length - 1) {
-                    const nextLes = currentModule.lessons[currentLessonIndex + 1];
-                    const nextLocked = flattenedCourseItems.find((f) => f.type === 'lesson' && f.id === nextLes?.id)?.isLocked;
-                    if (nextLocked) {
-                      setLockedNotice(`🔒 الدرس التالي مقفل حالياً. المتطلب: "${currentLesson?.title}".`);
-                      return;
-                    }
-                    setCurrentLessonIndex(currentLessonIndex + 1);
-                  } else if (currentModuleIndex < curriculum.modules.length - 1) {
-                    const nextMod = curriculum.modules[currentModuleIndex + 1];
-                    const firstLes = nextMod?.lessons?.[0];
-                    const nextLocked = firstLes ? flattenedCourseItems.find((f) => f.type === 'lesson' && f.id === firstLes?.id)?.isLocked : false;
-                    if (nextLocked) {
-                      setLockedNotice(`🔒 محتوى الوحدة التالية مقفل حالياً حتى إكمال كافة متطلبات الوحدة الحالية.`);
-                      return;
-                    }
-                    setCurrentModuleIndex(currentModuleIndex + 1);
-                    setCurrentLessonIndex(0);
-                  }
+                  navigateToNextCourseItem('lesson', currentLesson?.id);
                 }}
                 className="btn btn-primary"
                 style={{ fontSize: '0.85rem' }}
               >
-                <span>الدرس التالي</span>
+                <span>التالي في المنهج</span>
                 <ChevronRight size={15} />
               </button>
             </div>
+
+            {isAllCourseCompleted && (
+              <div style={{
+                marginTop: '1.25rem',
+                padding: '1.25rem',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(37, 99, 235, 0.12))',
+                border: '2px solid rgba(16, 185, 129, 0.45)',
+                borderRadius: 'var(--radius-md)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '1rem',
+              }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#065f46' }}>
+                    🎉 تهانينا! لقد أتممت جميع دروس وتكليفات واختبارات الكورس بنجاح ({progressPercentage}%)
+                  </h4>
+                  <p style={{ margin: '0.35rem 0 0', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+                    يمكنك الآن الانتقال إلى صفحة السجل الأكاديمي لطلب إصدار شهادتك المعتمدة.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('transcript')}
+                  className="btn btn-primary"
+                  style={{ fontSize: '0.9rem', padding: '0.55rem 1.25rem' }}
+                >
+                  <Award size={16} />
+                  <span>طلب إصدار الشهادة والسجل الأكاديمي</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* شجرة المنهج والوحدات (Sidebar with Accordion & Sequential Locking) */}
@@ -1259,6 +1379,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                   setLockedNotice(`🔒 هذا التكليف مقفل! يتطلب إكمال: "${fItem?.prerequisiteTitle || 'المتطلب السابق'}" أولاً.`);
                                   return;
                                 }
+                                setSelectedAssignmentId(asg.id);
                                 setActiveTab('assignments');
                               }}
                               style={{
@@ -1310,6 +1431,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                                   setLockedNotice(`🔒 هذا الاختبار مقفل! يتطلب إكمال: "${fItem?.prerequisiteTitle || 'المتطلب السابق'}" أولاً.`);
                                   return;
                                 }
+                                setSelectedExamId(ex.id);
                                 setActiveTab('exam');
                               }}
                               style={{
@@ -1359,17 +1481,50 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       {/* 3. تبويب: تسليم التكليفات وملاحظات المشرف */}
       {activeTab === 'assignments' && (
         <div style={{ maxWidth: '850px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          {allAssignments.length > 1 && (
+            <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
+              {allAssignments.map((asg, idx) => {
+                const isCurrent = asg.id === (currentAssignment?.id || allAssignments[0]?.id);
+                const isDone = submittedAssignmentIds.includes(asg.id) || submissions.some((s) => s.studentUid === studentUid && (s.assignmentTitle === asg.title || s.assignmentTitle.includes(asg.title)));
+                return (
+                  <button
+                    key={asg.id}
+                    type="button"
+                    onClick={() => setSelectedAssignmentId(asg.id)}
+                    className={`btn ${isCurrent ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.82rem', padding: '0.45rem 0.9rem', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    {isDone && <CheckCircle2 size={14} color={isCurrent ? '#ffffff' : '#10b981'} />}
+                    <span>تكليف {idx + 1}: {asg.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
               <div>
                 <span className="badge badge-primary">كورس: {currentCourse?.title}</span>
                 <h2 style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: '0.35rem' }}>
-                  {studentSubmission?.assignmentTitle || (curriculum.modules.flatMap(m => m.assignments || [])[0]?.title) || 'لم يتم نشر تكليف بعد'}
+                  {currentAssignment?.title || studentSubmission?.assignmentTitle || 'لم يتم نشر تكليف بعد'}
                 </h2>
               </div>
-              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                {currentAssignment?.driveTemplateUrl && (
+                  <a
+                    href={sanitizeUrl(currentAssignment.driveTemplateUrl)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-outline"
+                    style={{ fontSize: '0.82rem', padding: '0.35rem 0.75rem' }}
+                  >
+                    <ExternalLink size={14} />
+                    <span>عرض نموذج التكليف</span>
+                  </a>
+                )}
                 <span className="badge badge-outline">النسخة v{studentSubmission?.version || 1}</span>
-                <span className="badge badge-emerald" style={{ fontSize: '0.85rem' }}>الدرجة: {studentSubmission?.maxScore || 20} درجة</span>
+                <span className="badge badge-emerald" style={{ fontSize: '0.85rem' }}>الدرجة: {currentAssignment?.maxScore || studentSubmission?.maxScore || 20} درجة</span>
               </div>
             </div>
 
@@ -1504,21 +1659,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const nextUnlocked = flattenedCourseItems.find(
-                        (f) => f.type === 'lesson' && !completedLessonIds.includes(f.id) && !f.isLocked
-                      ) || flattenedCourseItems.find((f) => f.type === 'lesson');
-                      if (nextUnlocked) {
-                        setCurrentModuleIndex(nextUnlocked.moduleIndex);
-                        setCurrentLessonIndex(nextUnlocked.subIndex);
-                      }
-                      setActiveTab('learn');
-                    }}
+                    onClick={() => navigateToNextCourseItem('assignment', currentAssignment?.id)}
                     className="btn btn-primary"
                     style={{ fontSize: '0.82rem', padding: '0.4rem 0.9rem' }}
                     id="assignment-next-lesson-btn"
                   >
-                    <span>الانتقال للمحاضرة التالية المفتوحة الآن ←</span>
+                    <span>الانتقال للعنصر التالي في المنهج ←</span>
                   </button>
                 </div>
               )}
@@ -1529,12 +1675,39 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 4. تبويب الاختبارات الإلكترونية التفاعلية (Interactive MCQ Engine) */}
       {activeTab === 'exam' && (
-        <div className="card" style={{ maxWidth: '820px', margin: '0 auto' }}>
+        <div style={{ maxWidth: '820px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          {allExams.length > 1 && (
+            <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
+              {allExams.map((ex, idx) => {
+                const isCurrent = ex.id === (currentExam?.id || allExams[0]?.id);
+                const isDone = completedExamIds.includes(ex.id) || examAttempts.some((a) => a.studentUid === studentUid && (a.examTitle === ex.title || a.examTitle === ex.id));
+                return (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => setSelectedExamId(ex.id)}
+                    className={`btn ${isCurrent ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.82rem', padding: '0.45rem 0.9rem', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                  >
+                    {isDone && <CheckCircle2 size={14} color={isCurrent ? '#ffffff' : '#10b981'} />}
+                    <span>اختبار {idx + 1}: {ex.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+        <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.85rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
-              <span className="badge badge-primary">كورس: {currentCourse?.code}</span>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginTop: '0.25rem', color: 'var(--text-main)' }}>
-                {studentExamAttempt?.examTitle || 'اختبار منتصف المسار النظري (Theory Exam)'}
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span className="badge badge-primary">كورس: {currentCourse?.code}</span>
+                <span className="badge badge-outline" style={{ fontSize: '0.75rem' }}>
+                  المحاولات المستخدمة: {examAttemptTimestamps.length} / {maxExamAttempts}
+                </span>
+              </div>
+              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginTop: '0.35rem', color: 'var(--text-main)' }}>
+                {currentExam?.title || studentExamAttempt?.examTitle || 'اختبار منتصف المسار النظري (Theory Exam)'}
               </h3>
             </div>
             {!examSubmitted ? (
@@ -1571,25 +1744,73 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <div className="alert-box alert-box-success" style={{ maxWidth: '420px', margin: '0 auto 1.25rem', fontSize: '0.85rem', fontWeight: 600 }}>
                 🎉 تم فتح المحاضرة والدرس التالي لك في الكورس فوراً!
               </div>
-              <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   type="button"
-                  onClick={() => {
-                    const nextUnlocked = flattenedCourseItems.find(
-                      (f) => f.type === 'lesson' && !completedLessonIds.includes(f.id) && !f.isLocked
-                    ) || flattenedCourseItems.find((f) => f.type === 'lesson');
-                    if (nextUnlocked) {
-                      setCurrentModuleIndex(nextUnlocked.moduleIndex);
-                      setCurrentLessonIndex(nextUnlocked.subIndex);
-                    }
-                    setActiveTab('learn');
-                  }}
+                  onClick={() => navigateToNextCourseItem('exam', currentExam?.id)}
                   className="btn btn-primary"
                   style={{ fontSize: '0.9rem', padding: '0.6rem 1.4rem' }}
                   id="exam-continue-to-next-lesson-btn"
                 >
                   <PlayCircle size={16} />
-                  <span>الانتقال للمحاضرة التالية المفتوحة الآن ←</span>
+                  <span>الانتقال للعنصر التالي في المنهج ←</span>
+                </button>
+
+                {studentExamAttempt?.status !== 'approved' && (
+                  examAttemptTimestamps.length < maxExamAttempts ? (
+                    <button
+                      type="button"
+                      onClick={handleRetakeExam}
+                      disabled={cooldownSeconds > 0}
+                      className="btn btn-outline"
+                      style={{
+                        fontSize: '0.88rem',
+                        padding: '0.6rem 1.2rem',
+                        opacity: cooldownSeconds > 0 ? 0.65 : 1,
+                        cursor: cooldownSeconds > 0 ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      <RotateCcw size={15} />
+                      <span>
+                        {cooldownSeconds > 0
+                          ? `إعادة المحاولة متاحة بعد ${formatTimer(cooldownSeconds)}`
+                          : `إعادة الاختبار (متبقي ${maxExamAttempts - examAttemptTimestamps.length})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <span className="badge badge-gold" style={{ padding: '0.5rem 0.9rem', fontSize: '0.8rem' }}>
+                      تم استنفاد الحد الأقصى للمحاولات ({maxExamAttempts})
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+          ) : !isCurrentExamStarted ? (
+            <div style={{ padding: '2rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem' }}>
+                <AlertCircle size={24} color="#f59e0b" />
+                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)' }}>
+                  تعليمات وتحذيرات هامة قبل بدء الاختبار
+                </h3>
+              </div>
+              <ul style={{ paddingRight: '1.25rem', margin: '0 0 1.25rem', fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: '1.85' }}>
+                <li>المدة المحددة للاختبار: <strong>{currentExam?.durationMinutes || 30} دقيقة</strong>، وسيبدأ العد التنازلي فور النقر على زر "بدء الاختبار الآن".</li>
+                <li>عدد الأسئلة: <strong>{examQuestions.length} سؤال</strong>، والدرجة العظمى: <strong>{currentExam?.maxScore || 30} درجة</strong>.</li>
+                <li>الحد الأقصى للمحاولات المسموحة: <strong>{maxExamAttempts} محاولات</strong> (تم استخدام {examAttemptTimestamps.length}).</li>
+                <li>عند انتهاء الوقت المحدد سيتم تسليم إجاباتك تلقائياً واعتماد الدرجة.</li>
+              </ul>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExamTimer((currentExam?.durationMinutes || 30) * 60);
+                    setStartedExamIds((prev) => (prev.includes(currentExamKey) ? prev : [...prev, currentExamKey]));
+                  }}
+                  className="btn btn-primary"
+                  style={{ padding: '0.65rem 1.75rem', fontSize: '0.95rem' }}
+                >
+                  <PlayCircle size={17} />
+                  <span>بدء الاختبار الآن</span>
                 </button>
               </div>
             </div>
@@ -1652,6 +1873,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               )}
             </div>
           )}
+        </div>
         </div>
       )}
 
