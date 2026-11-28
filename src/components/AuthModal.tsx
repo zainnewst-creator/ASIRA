@@ -296,7 +296,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
       <div 
         className="modal-card" 
         style={{ 
-          maxWidth: '430px', 
+          maxWidth: 'min(430px, 95vw)', 
           width: '100%', 
           padding: '1.5rem',
           margin: 'auto',

@@ -112,7 +112,7 @@ export const CertificateVerificationModal: React.FC<CertificateVerificationModal
 
   return (
     <div className="modal-overlay" style={{ zIndex: 1200 }}>
-      <div className="modal-content" style={{ maxWidth: '580px', width: '95%', padding: '2rem' }}>
+      <div className="modal-content" style={{ maxWidth: 'min(580px, 95vw)', width: '95%', padding: '2rem' }}>
         <button
           onClick={onClose}
           className="btn btn-ghost"

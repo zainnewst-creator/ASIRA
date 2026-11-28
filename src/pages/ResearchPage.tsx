@@ -42,7 +42,7 @@ export const ResearchPage: React.FC<ResearchPageProps> = ({
   return (
     <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
       {/* الترويسة */}
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
+      <div style={{ textAlign: 'center', maxWidth: 'min(750px, 100%)', margin: '0 auto 3rem' }}>
         <span className="badge badge-emerald" style={{ marginBottom: '0.75rem' }}>
           معرض الأبحاث المنشورة (Research Showcase)
         </span>
@@ -56,7 +56,7 @@ export const ResearchPage: React.FC<ResearchPageProps> = ({
         {/* فلاتر التخصص وشريط البحث وأزرار الإضافة */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '2.5rem' }}>
           <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div style={{ position: 'relative', width: '100%', maxWidth: '440px' }}>
+            <div style={{ position: 'relative', width: '100%', maxWidth: 'min(440px, 100%)' }}>
               <input
                 type="text"
                 value={searchTerm}

@@ -244,10 +244,11 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
     >
       {/* رأس المشغل الصوتي */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', minWidth: 0, flex: '1 1 220px' }}>
           <div style={{
             width: '42px',
             height: '42px',
+            flexShrink: 0,
             borderRadius: '50%',
             background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
             display: 'flex',
@@ -257,8 +258,8 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
           }}>
             <Headphones size={22} color="#ffffff" />
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '1px', background: 'rgba(59, 130, 246, 0.25)', color: '#93c5fd', padding: '0.15rem 0.5rem', borderRadius: 'var(--radius-full)', fontWeight: 700 }}>
                 تسجيل صوتي
               </span>
@@ -268,14 +269,14 @@ export const AudioLessonPlayer: React.FC<AudioLessonPlayerProps> = ({
                 </span>
               )}
             </div>
-            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: '0.2rem 0 0', color: '#ffffff' }}>
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: '0.2rem 0 0', color: '#ffffff', wordBreak: 'break-word' }}>
               {title}
             </h3>
           </div>
         </div>
 
         {/* أزرار التبديل والرابط الخارجي */}
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
           {isDriveAudio && (
             <button
               onClick={() => {

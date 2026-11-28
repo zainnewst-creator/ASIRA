@@ -36,9 +36,9 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header className="navbar" style={{ position: 'sticky', top: 0, zIndex: 1000 }}>
       <div className="container nav-container">
         {/* الشعار المؤطر لمنتدى أسيرا */}
-        <a 
-          href="#home" 
-          onClick={(e) => { e.preventDefault(); handleNavClick('home'); }} 
+        <a
+          href="#home"
+          onClick={(e) => { e.preventDefault(); handleNavClick('home'); }}
           className="brand-logo-badge"
           id="nav-brand-logo"
         >
@@ -221,6 +221,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: '0.75rem',
+          maxHeight: 'calc(100dvh - 64px)',
+          overflowY: 'auto',
         }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
             <button
@@ -285,8 +287,8 @@ export const Navbar: React.FC<NavbarProps> = ({
                   className="btn btn-primary"
                   style={{ width: '100%', justifyContent: 'center', padding: '0.75rem' }}
                 >
-                  <UserCircle2 size={18} />
-                  <span>الدخول للوحة التعليم ({currentUser.name})</span>
+                  <UserCircle2 size={18} style={{ flexShrink: 0 }} />
+                  <span style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>الدخول للوحة التعليم ({currentUser.name})</span>
                 </button>
                 {onOpenProfile && (
                   <button

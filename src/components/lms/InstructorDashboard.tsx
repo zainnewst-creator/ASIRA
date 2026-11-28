@@ -43,6 +43,7 @@ import { Course, ResearchPaper } from '../../types';
 import { AddCourseModal } from '../AddCourseModal';
 import { AddResearchModal } from '../AddResearchModal';
 import { EditCourseModal } from '../EditCourseModal';
+import { AudioLessonPlayer } from './AudioLessonPlayer';
 import { sanitizeUrl, extractYoutubeId } from '../../utils/security';
 import {
   loadAllStudentDataForCourse,
@@ -919,7 +920,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
                 لا توجد كورسات مضافة حالياً في المنصة
               </h3>
-              <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: '480px', margin: '0 auto 1.5rem', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto 1.5rem', lineHeight: 1.6 }}>
                 ابدأ بإضافة أول كورس أكاديمي لمنتدى أسيرا لتتمكن من بناء المنهج، وضع الاختبارات والتكليفات، ومتابعة الطلاب المسجلين فيه.
               </p>
               {onAddCourse && (
@@ -1573,7 +1574,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           {/* نافذة مراجعة وتعديل درجة الاختبار */}
           {selectedAttempt && (
             <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: '780px' }}>
+              <div className="modal-content" style={{ maxWidth: 'min(780px, 95vw)' }}>
                 <button
                   onClick={() => setSelectedAttempt(null)}
                   className="btn btn-ghost"
@@ -1757,8 +1758,8 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               </div>
-              <div style={{ flex: 1, minWidth: '240px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+              <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', flexWrap: 'wrap' }}>
                   <span className="badge badge-primary">{currentCourse.code}</span>
                   {currentCourse.status === 'coming_soon' && (
                     <span className="badge" style={{ background: '#f59e0b', color: '#fff', fontWeight: 800 }}>
@@ -1793,7 +1794,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.5rem' }}>
                   لم يتم إنشاء أي مديولات أو وحدات في هذا الكورس بعد
                 </h3>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: '520px', margin: '0 auto 1.5rem' }}>
+                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: 'min(520px, 95vw)', margin: '0 auto 1.5rem' }}>
                   ابدأ ببناء المحتوى الأكاديمي عبر إنشاء المديول الأول، ثم أضف الدروس والتكليفات والاختبارات التفاعلية بداخله.
                 </p>
                 <button
@@ -1875,6 +1876,10 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                       <button
                         onClick={() => {
                           setTargetModuleId(mod.id);
+                          setExamQuestions([]);
+                          setExamTitle('');
+                          setExamDuration(30);
+                          setExamMaxScore(30);
                           setIsAddExamModalOpen(true);
                         }}
                         className="btn btn-outline"
@@ -2152,7 +2157,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
                 لا يوجد طلاب مسجلون رسمياً في هذا المقرر بعد
               </h3>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: '480px', margin: '0 auto', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
                 بمجرد تقديم الطلاب لطلبات الالتحاق واعتمادها من قبل الإدارة الأكاديمية، سيظهرون تلقائياً هنا لرصد درجات الامتحان العملي وتثبيتها في سجلاتهم.
               </p>
             </div>
@@ -2226,7 +2231,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           {/* نافذة تعديل أو رصد درجة الطالب العملي المحدد */}
           {selectedPracticalStudent && (
             <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: '520px', width: '100%', position: 'relative' }}>
+              <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
                 <button
                   onClick={() => setSelectedPracticalStudent(null)}
                   className="btn btn-ghost"
@@ -2316,7 +2321,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           {/* نافذة رصد درجة عملي جديدة لطالب */}
           {isAddPracticalModalOpen && (
             <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: '520px', width: '100%', position: 'relative' }}>
+              <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
                 <button
                   onClick={() => setIsAddPracticalModalOpen(false)}
                   className="btn btn-ghost"
@@ -2474,7 +2479,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
                 لا يوجد طلاب ملتحقون بهذا المقرر حالياً
               </h3>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: '480px', margin: '0 auto', lineHeight: 1.6 }}>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
                 عند قبول انضمام أي طالب للكورس، سيظهر تقدمه الأكاديمي هنا تلقائياً لتمكين المشرف من متابعة مساره لحظة بلحظة.
               </p>
             </div>
@@ -2700,7 +2705,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
             </button>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-responsive">
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.9rem' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
@@ -2878,7 +2883,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       {/* نافذة إضافة مديول / وحدة دراسية جديدة */}
       {isAddModuleModalOpen && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '520px' }}>
+          <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)' }}>
             <button
               onClick={() => setIsAddModuleModalOpen(false)}
               className="btn btn-ghost"
@@ -2991,7 +2996,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       {/* نافذة تعديل بيانات المديول / الوحدة الدراسية */}
       {isEditModuleModalOpen && moduleToEdit && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '520px' }}>
+          <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)' }}>
             <button
               onClick={() => setIsEditModuleModalOpen(false)}
               className="btn btn-ghost"
@@ -3322,7 +3327,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       {/* نافذة إضافة اختبار جديد بأنواعه */}
       {isAddExamModalOpen && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '720px' }}>
+          <div className="modal-content" style={{ maxWidth: 'min(720px, 95vw)' }}>
             <button onClick={() => setIsAddExamModalOpen(false)} className="btn btn-ghost" style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}>✕</button>
             <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '0.5rem' }}>إنشاء ونشر اختبار أكاديمي جديد</h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1rem' }}>
@@ -3492,7 +3497,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       {/* نافذة معاينة ملخص وتفاصيل الاختبار المحفوظ */}
       {examSummaryModal && (
         <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: '680px', maxHeight: '85vh', overflowY: 'auto' }}>
+          <div className="modal-content" style={{ maxWidth: 'min(680px, 95vw)', maxHeight: '85vh', overflowY: 'auto' }}>
             <button onClick={() => setExamSummaryModal(null)} className="btn btn-ghost" style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}>✕</button>
             <div style={{ marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.85rem' }}>
               <span className="badge badge-gold" style={{ marginBottom: '0.4rem' }}>
@@ -3518,7 +3523,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                       <strong style={{ fontSize: '0.92rem' }}>{qIdx + 1}. {q.text}</strong>
                       <span className="badge badge-primary" style={{ fontSize: '0.72rem' }}>{q.points} درجات</span>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.4rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.4rem' }}>
                       {(q.options || []).map((opt, optIdx) => {
                         const isCorrect = q.correctIndex === optIdx;
                         const label = ['أ', 'ب', 'ج', 'د'][optIdx] || String(optIdx + 1);

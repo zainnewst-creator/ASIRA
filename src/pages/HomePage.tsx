@@ -103,7 +103,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* 2. مسارات البحث العلمي في أسيرا (Research Tracks) */}
       <section style={{ padding: '4.5rem 0', background: 'var(--bg-subtle)' }}>
         <div className="container">
-          <div style={{ textAlign: 'center', maxWidth: '700px', margin: '0 auto 3rem' }}>
+          <div style={{ textAlign: 'center', maxWidth: 'min(700px, 100%)', margin: '0 auto 3rem' }}>
             <span className="badge badge-primary" style={{ marginBottom: '0.75rem' }}>
               المسارات التخصصية
             </span>
@@ -115,7 +115,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '1.5rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '1.5rem' }}>
             <div className="card" style={{ textAlign: 'right' }}>
               <div style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-md)', background: 'var(--primary-100)', color: 'var(--primary-700)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
                 <Search size={24} />
@@ -233,7 +233,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* 5. قصص نجاح طلابنا وخريجينا */}
       <section style={{ padding: '5rem 0' }}>
         <div className="container">
-          <div style={{ textAlign: 'center', maxWidth: '650px', margin: '0 auto 3.5rem' }}>
+          <div style={{ textAlign: 'center', maxWidth: 'min(650px, 100%)', margin: '0 auto 3.5rem' }}>
             <span className="badge badge-gold" style={{ marginBottom: '0.75rem' }}>
               آراء وتجارب واقعية
             </span>
@@ -299,7 +299,7 @@ export const HomePage: React.FC<HomePageProps> = ({
 
       {/* 6. دعوة للانضمام والبدء (Call to Action) */}
       <section style={{ padding: '4rem 0', background: 'linear-gradient(135deg, var(--primary-900), var(--primary-950))', color: '#fff', textAlign: 'center' }}>
-        <div className="container" style={{ maxWidth: '750px' }}>
+        <div className="container" style={{ maxWidth: 'min(750px, 100%)' }}>
           <h2 style={{ fontSize: '2.3rem', fontWeight: 900, marginBottom: '1rem' }}>
             هل أنت مستعد لنشر ورقتك العلمية الأولى؟
           </h2>

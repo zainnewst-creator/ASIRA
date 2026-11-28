@@ -44,7 +44,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
       <div 
         className="modal-content certificate-modal-content"
         style={{ 
-          maxWidth: '920px', 
+          maxWidth: 'min(920px, 95vw)', 
           width: '95vw',
           maxHeight: '92vh', 
           overflowY: 'auto',
@@ -99,6 +99,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
         {/* جسم الشهادة المصمم بمعايير الأكاديميات العالمية */}
         <div 
           id="asira-academic-certificate"
+          className="certificate-paper"
           style={{
             position: 'relative',
             background: 'linear-gradient(135deg, #fefefe 0%, #f8fafc 100%)',
@@ -112,7 +113,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
           }}
         >
           {/* زخرفة مائية خلفية للشهادة */}
-          <div style={{
+          <div className="certificate-watermark" style={{
             position: 'absolute',
             top: '50%',
             left: '50%',
@@ -159,7 +160,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
           <div style={{ height: '2px', background: 'linear-gradient(90deg, transparent, #b45309, transparent)', margin: '1rem auto 2rem', maxWidth: '80%' }} />
 
           {/* عنوان الشهادة */}
-          <h1 style={{ 
+          <h1 className="certificate-title" style={{ 
             fontSize: '2.2rem', 
             fontWeight: 900, 
             color: '#1e293b', 
@@ -175,7 +176,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
           </p>
 
           {/* اسم الطالب بخط بارز وأنيق */}
-          <div style={{
+          <div className="certificate-student-name" style={{
             display: 'inline-block',
             padding: '0.5rem 2.5rem',
             borderBottom: '3px solid #b45309',
@@ -183,12 +184,14 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
             fontWeight: 900,
             color: '#0f172a',
             marginBottom: '1.5rem',
-            fontFamily: 'var(--font-arabic)'
+            fontFamily: 'var(--font-arabic)',
+            maxWidth: '100%',
+            wordBreak: 'break-word'
           }}>
             {studentName}
           </div>
 
-          <p style={{ fontSize: '1.05rem', lineHeight: '1.8', color: '#334155', maxWidth: '700px', margin: '0 auto 1.5rem' }}>
+          <p style={{ fontSize: '1.05rem', lineHeight: '1.8', color: '#334155', maxWidth: 'min(700px, 100%)', margin: '0 auto 1.5rem' }}>
             قد أتم بنجاح واقتدار كافة متطلبات الدورة الأكاديمية والتطبيقات العملية والامتحانات المقررة في:
           </p>
 
@@ -211,7 +214,7 @@ export const AcademicCertificateModal: React.FC<AcademicCertificateModalProps> =
           </div>
 
           {/* تاريخ الإصدار والتوقيعات الرسمية */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '2rem', marginTop: '2rem', alignItems: 'end' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '2rem', marginTop: '2rem', alignItems: 'end' }}>
             <div>
               <div style={{ fontSize: '0.82rem', color: '#64748b', marginBottom: '0.35rem' }}>تاريخ المنح والاعتماد:</div>
               <div style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>{issueDate} م</div>

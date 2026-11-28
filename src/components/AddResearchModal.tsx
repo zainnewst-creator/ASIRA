@@ -109,7 +109,7 @@ export const AddResearchModal: React.FC<AddResearchModalProps> = ({
 
   return (
     <div className="modal-overlay">
-      <div className="modal-content" style={{ maxWidth: '680px' }}>
+      <div className="modal-content" style={{ maxWidth: 'min(680px, 95vw)' }}>
         <button
           onClick={onClose}
           className="btn btn-ghost"

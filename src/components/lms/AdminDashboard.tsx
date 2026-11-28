@@ -876,7 +876,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0 }}>
               اعتماد وتوقيع شهادات إتمام الكورسات (Dean Signed Certificates)
             </h2>
-            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.6, maxWidth: '850px' }}>
+            <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginTop: '0.35rem', lineHeight: 1.6, maxWidth: 'min(850px, 100%)' }}>
               الشهادات الأكاديمية لمنتدى أسيرا لا يتم توليدها برمجياً، بل يتم تدقيق نتائج الطالب وتجهيز وثيقة الشهادة وتوقيعها من العميد واللجنة العلمية خارج المنصة بصيغة PDF معتمدة، ثم يقوم المدير بتحديث حالتها ورفع رابط النسخة الموقعة (Google Drive PDF) وإسناد رمز التحقق، لتصبح متاحة فوراً للطالب للاستعراض والتحميل.
             </p>
           </div>
@@ -973,7 +973,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {/* جدول طلبات الشهادات */}
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-responsive">
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
@@ -1107,7 +1107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* نافذة إدارة وتغيير حالة الشهادة ورفع الملف المعتمد (Admin Management Modal) */}
           {selectedCertForManage && (
             <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setSelectedCertForManage(null); }}>
-              <div className="modal-content" style={{ maxWidth: '620px' }}>
+              <div className="modal-content" style={{ maxWidth: 'min(620px, 95vw)' }}>
                 <button
                   onClick={() => setSelectedCertForManage(null)}
                   className="btn btn-ghost"
@@ -1480,7 +1480,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
+          <div className="table-responsive">
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
@@ -1529,7 +1529,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* 6. تبويب: النسخ الاحتياطي والترحيل */}
       {activeTab === 'backup' && (
-        <div className="card" style={{ maxWidth: '800px', margin: '0 auto' }}>
+        <div className="card" style={{ maxWidth: 'min(800px, 100%)', margin: '0 auto' }}>
           <div style={{ marginBottom: '1.5rem' }}>
             <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
               النسخ الاحتياطي الكامل وخطة التعافي (Disaster Recovery)

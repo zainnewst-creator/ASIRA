@@ -1028,7 +1028,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 2. تبويب: مشغل الدروس والمحاضرات (Real YouTube Iframe & Notebook) */}
       {activeTab === 'learn' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '1.5rem', alignItems: 'start' }}>
+        <div className="lms-learn-layout">
           {/* مشغل الفيديو والمحتوى */}
           <div className="card" style={{ padding: '1.5rem' }}>
             {/* مشغل الفيديو أو شاشة القفل الأكاديمي الإلزامي */}
@@ -1054,7 +1054,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <h3 style={{ fontSize: '1.25rem', fontWeight: 800, color: '#fff', marginBottom: '0.5rem' }}>
                   هذا الدرس مقفل بالتسلسل الأكاديمي
                 </h3>
-                <p style={{ color: '#cbd5e1', fontSize: '0.88rem', maxWidth: '480px', lineHeight: '1.6', marginBottom: '1.25rem' }}>
+                <p style={{ color: '#cbd5e1', fontSize: '0.88rem', maxWidth: 'min(480px, 100%)', lineHeight: '1.6', marginBottom: '1.25rem' }}>
                   لا يمكن فتح هذا الدرس حتى يتم إكمال المتطلب الأكاديمي السابق بنجاح:
                   <br />
                   <strong style={{ color: '#f59e0b', fontSize: '0.95rem', display: 'inline-block', marginTop: '0.4rem' }}>
@@ -1134,7 +1134,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: '0.25rem 0' }}>
                   {currentLesson?.title}
                 </h2>
-                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'flex', gap: '1rem', marginTop: '0.25rem' }}>
+                <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', display: 'flex', gap: '1rem', marginTop: '0.25rem', flexWrap: 'wrap' }}>
                   <span>المدة: {currentLesson?.durationMinutes} دقيقة</span>
                   <span>المحاضر: {currentCourse?.instructorNames?.[0] || 'المشرف الأكاديمي'}</span>
                 </div>
@@ -1181,7 +1181,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
             {/* دفتر ملاحظات الطالب الأكاديمية (Auto-saved notepad) */}
             <div style={{ padding: '1rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', marginBottom: '1.25rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', flexWrap: 'wrap', gap: '0.4rem' }}>
                 <strong style={{ fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--text-main)' }}>
                   <Edit3 size={15} color="var(--primary-600)" />
                   <span>دفتر ملاحظاتي الأكاديمية لهذا الدرس:</span>
@@ -1200,7 +1200,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             </div>
 
             {/* التنقل بين الدروس مع التحقق التسلسلي */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '1rem', borderTop: '1px solid var(--border-color)', flexWrap: 'wrap', gap: '0.75rem' }}>
               <button
                 disabled={currentLessonIndex === 0 && currentModuleIndex === 0}
                 onClick={() => {
@@ -1344,21 +1344,21 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               }}
                               title={isLocked ? `مقفل: يتطلب إكمال ${fItem?.prerequisiteTitle}` : les.title}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden', minWidth: 0, flex: 1 }}>
                                 {isLocked ? (
-                                  <Lock size={14} color="#ef4444" />
+                                  <Lock size={14} color="#ef4444" style={{ flexShrink: 0 }} />
                                 ) : isCompleted ? (
-                                  <CheckCircle2 size={15} color="#10b981" />
+                                  <CheckCircle2 size={15} color="#10b981" style={{ flexShrink: 0 }} />
                                 ) : (les.mediaType === 'audio' || les.audioUrl || les.driveAudioUrl) ? (
-                                  <Headphones size={15} color={isCurrent ? 'var(--primary-600)' : '#3b82f6'} />
+                                  <Headphones size={15} color={isCurrent ? 'var(--primary-600)' : '#3b82f6'} style={{ flexShrink: 0 }} />
                                 ) : (
-                                  <PlayCircle size={15} color={isCurrent ? 'var(--primary-600)' : 'var(--text-subtle)'} />
+                                  <PlayCircle size={15} color={isCurrent ? 'var(--primary-600)' : 'var(--text-subtle)'} style={{ flexShrink: 0 }} />
                                 )}
                                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: isCurrent ? 700 : 500 }}>
                                   {les.title}
                                 </span>
                               </div>
-                              <span style={{ fontSize: '0.72rem', color: isLocked ? '#ef4444' : 'var(--text-muted)' }}>
+                              <span style={{ fontSize: '0.72rem', color: isLocked ? '#ef4444' : 'var(--text-muted)', flexShrink: 0 }}>
                                 {isLocked ? 'مقفل 🔒' : `${les.durationMinutes} د`}
                               </span>
                             </button>
@@ -1398,19 +1398,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               }}
                               title={isLocked ? `مقفل: يتطلب إكمال ${fItem?.prerequisiteTitle}` : asg.title}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden', minWidth: 0, flex: 1 }}>
                                 {isLocked ? (
-                                  <Lock size={13} color="#ef4444" />
+                                  <Lock size={13} color="#ef4444" style={{ flexShrink: 0 }} />
                                 ) : isCompleted ? (
-                                  <CheckCircle2 size={14} color="#10b981" />
+                                  <CheckCircle2 size={14} color="#10b981" style={{ flexShrink: 0 }} />
                                 ) : (
-                                  <FileText size={14} color="var(--accent-emerald)" />
+                                  <FileText size={14} color="var(--accent-emerald)" style={{ flexShrink: 0 }} />
                                 )}
                                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 }}>
                                   📄 {asg.title}
                                 </span>
                               </div>
-                              <span style={{ fontSize: '0.7rem', color: isLocked ? '#ef4444' : 'var(--accent-emerald)' }}>
+                              <span style={{ fontSize: '0.7rem', color: isLocked ? '#ef4444' : 'var(--accent-emerald)', flexShrink: 0 }}>
                                 {isLocked ? 'مقفل 🔒' : 'تكليف عملي'}
                               </span>
                             </button>
@@ -1450,19 +1450,19 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                               }}
                               title={isLocked ? `مقفل: يتطلب إكمال ${fItem?.prerequisiteTitle}` : ex.title}
                             >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden', minWidth: 0, flex: 1 }}>
                                 {isLocked ? (
-                                  <Lock size={13} color="#ef4444" />
+                                  <Lock size={13} color="#ef4444" style={{ flexShrink: 0 }} />
                                 ) : isCompleted ? (
-                                  <CheckCircle2 size={14} color="#10b981" />
+                                  <CheckCircle2 size={14} color="#10b981" style={{ flexShrink: 0 }} />
                                 ) : (
-                                  <Award size={14} color="var(--accent-gold)" />
+                                  <Award size={14} color="var(--accent-gold)" style={{ flexShrink: 0 }} />
                                 )}
                                 <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 600 }}>
                                   🏆 {ex.title}
                                 </span>
                               </div>
-                              <span style={{ fontSize: '0.7rem', color: isLocked ? '#ef4444' : 'var(--accent-gold)' }}>
+                              <span style={{ fontSize: '0.7rem', color: isLocked ? '#ef4444' : 'var(--accent-gold)', flexShrink: 0 }}>
                                 {isLocked ? 'مقفل 🔒' : 'اختبار'}
                               </span>
                             </button>
@@ -1531,7 +1531,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
             {/* مكان عرض تعليق وملاحظات المشرف الأكاديمي البارز */}
             {studentSubmission?.status === 'graded' && (
               <div style={{ padding: '1.25rem', background: 'rgba(16, 185, 129, 0.08)', border: '2px solid rgba(16, 185, 129, 0.4)', borderRadius: 'var(--radius-md)', margin: '1.25rem 0' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', flexWrap: 'wrap', gap: '0.75rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <CheckCircle2 size={22} color="#10b981" />
                     <h4 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: '#065f46' }}>
@@ -1741,7 +1741,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
               <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
                 الدرجة الرسمية المحسوبة: <strong style={{ color: 'var(--accent-emerald)', fontSize: '1.2rem' }}>{examCalculatedScore} / {examMaxScoreVal} درجة</strong>
               </p>
-              <div className="alert-box alert-box-success" style={{ maxWidth: '420px', margin: '0 auto 1.25rem', fontSize: '0.85rem', fontWeight: 600 }}>
+              <div className="alert-box alert-box-success" style={{ maxWidth: 'min(420px, 100%)', margin: '0 auto 1.25rem', fontSize: '0.85rem', fontWeight: 600 }}>
                 🎉 تم فتح المحاضرة والدرس التالي لك في الكورس فوراً!
               </div>
               <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1866,7 +1866,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
                   لم يتم نشر أسئلة الاختبار بعد
                 </h3>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: '450px', margin: '0 auto', lineHeight: '1.7' }}>
+                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: 'min(450px, 100%)', margin: '0 auto', lineHeight: '1.7' }}>
                   لم يقم المشرف الأكاديمي بإضافة أسئلة اختبار لهذا المقرر بعد. يرجى الانتظار أو التواصل مع المشرف الأكاديمي لإضافة الأسئلة.
                 </p>
               </div>
@@ -2083,7 +2083,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       <h3 style={{ fontSize: '1.2rem', fontWeight: 800, margin: '0 0 0.35rem', color: 'var(--text-main)' }}>
                         طلب الشهادة قيد الإجراء لدى إدارة المنصة والعمادة
                       </h3>
-                      <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.6, maxWidth: '700px' }}>
+                      <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', margin: 0, lineHeight: 1.6, maxWidth: 'min(700px, 100%)' }}>
                         تم تسجيل طلبك بنجاح. تقوم عمادة منتدى أسيرا واللجنة الأكاديمية حالياً بمراجعة درجاتك وإعداد الشهادة وتوقيعها يدوياً خارج المنصة.
                         <br />
                         <strong style={{ color: 'var(--accent-gold)' }}>

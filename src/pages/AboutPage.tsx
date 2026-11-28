@@ -12,13 +12,13 @@ export const AboutPage: React.FC = () => {
         <h1 style={{ fontSize: '2.6rem', fontWeight: 900, color: 'var(--text-main)', marginBottom: '1.25rem' }}>
           عن منتدى أسيرا لتعليم البحث العلمي (ASIRA)
         </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '1.15rem', lineHeight: '1.8', maxWidth: '800px', margin: '0 auto' }}>
+        <p style={{ color: 'var(--text-muted)', fontSize: '1.15rem', lineHeight: '1.8', maxWidth: 'min(800px, 100%)', margin: '0 auto' }}>
           مبادرة بحثية أكاديمية تأسست لتمكين طلاب وخريجي التخصصات الطبية والصحية والعلمية في العالم العربي من امتلاك أدوات التفكير النقدي ومنهجيات البحث المتقدم والنشر الدولي في مجلات النخبة.
         </p>
       </div>
 
       {/* الرؤية والرسالة والقيم */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.75rem', marginBottom: '4rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: '1.75rem', marginBottom: '4rem' }}>
         <div className="card">
           <div style={{ width: '44px', height: '44px', borderRadius: 'var(--radius-md)', background: 'var(--primary-100)', color: 'var(--primary-700)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem' }}>
             <Compass size={24} />
@@ -62,7 +62,7 @@ export const AboutPage: React.FC = () => {
           منهجية أسيرا الفريدة: من الفكرة إلى النشر (Step-by-Step)
         </h2>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '1.5rem' }}>
           <div>
             <span style={{ fontSize: '1.5rem', fontWeight: 900, color: 'var(--primary-600)' }}>01</span>
             <h4 style={{ fontSize: '1.05rem', fontWeight: 700, margin: '0.35rem 0' }}>التأسيس المعرفي</h4>

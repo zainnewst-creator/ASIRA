@@ -161,7 +161,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   return (
     <div className="modal-overlay" style={{ zIndex: 1200 }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal-content" style={{ maxWidth: '560px', width: '95%', padding: '2rem' }}>
+      <div className="modal-content" style={{ maxWidth: 'min(560px, 95vw)', width: '95%', padding: '2rem' }}>
         <button
           onClick={onClose}
           className="btn btn-ghost"

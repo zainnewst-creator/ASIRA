@@ -5,7 +5,7 @@ import { INITIAL_TESTIMONIALS } from '../data/mockData';
 export const TestimonialsPage: React.FC = () => {
   return (
     <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '1100px' }}>
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3.5rem' }}>
+      <div style={{ textAlign: 'center', maxWidth: 'min(750px, 100%)', margin: '0 auto 3.5rem' }}>
         <span className="badge badge-gold" style={{ marginBottom: '0.75rem' }}>
           لوحة الشرف وقصص النجاح (Wall of Fame)
         </span>
@@ -82,7 +82,7 @@ export const TestimonialsPage: React.FC = () => {
         <h3 style={{ fontSize: '1.4rem', fontWeight: 800, marginBottom: '0.5rem' }}>
           هل تود أن تكون قصتك القادمة على لوحة شرف أسيرا؟
         </h3>
-        <p style={{ color: 'var(--text-muted)', maxWidth: '600px', margin: '0 auto 1.5rem', fontSize: '0.95rem' }}>
+        <p style={{ color: 'var(--text-muted)', maxWidth: 'min(600px, 100%)', margin: '0 auto 1.5rem', fontSize: '0.95rem' }}>
           كل ورقة بحثية تراها اليوم بدأت بطلب التحاق وتكليف أول تم تصحيحه باعتناء. الفرصة متاحة لك الآن.
         </p>
       </div>

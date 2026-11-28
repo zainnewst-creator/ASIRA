@@ -91,7 +91,7 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
 
   return (
     <div className="modal-overlay">
-      <div className="modal-content" style={{ maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto' }}>
+      <div className="modal-content" style={{ maxWidth: 'min(720px, 95vw)', maxHeight: '90vh', overflowY: 'auto' }}>
         <button
           onClick={onClose}
           className="btn btn-ghost"

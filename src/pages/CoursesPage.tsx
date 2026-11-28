@@ -37,7 +37,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({
   return (
     <div className="container" style={{ padding: '3.5rem 1.5rem' }}>
       {/* الترويسة والبحث */}
-      <div style={{ textAlign: 'center', maxWidth: '750px', margin: '0 auto 3rem' }}>
+      <div style={{ textAlign: 'center', maxWidth: 'min(750px, 100%)', margin: '0 auto 3rem' }}>
         <span className="badge badge-primary" style={{ marginBottom: '0.75rem' }}>
           دليل البرامج الأكاديمية
         </span>
@@ -50,7 +50,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({
 
         {/* أزرار الإجراء والبحث المباشر */}
         <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', marginTop: '2rem' }}>
-          <div style={{ position: 'relative', width: '100%', maxWidth: '440px' }}>
+          <div style={{ position: 'relative', width: '100%', maxWidth: 'min(440px, 100%)' }}>
             <input
               type="text"
               value={searchTerm}
@@ -123,7 +123,7 @@ export const CoursesPage: React.FC<CoursesPageProps> = ({
 
         return (
           <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setSelectedCourseModal(null); }}>
-            <div className="modal-content" style={{ maxWidth: '680px' }}>
+            <div className="modal-content" style={{ maxWidth: 'min(680px, 95vw)' }}>
               <button
                 onClick={() => setSelectedCourseModal(null)}
                 className="btn btn-ghost"

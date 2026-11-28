@@ -3,7 +3,7 @@ import { ShieldCheck, Lock, FileText } from 'lucide-react';
 
 export const PoliciesPage: React.FC = () => {
   return (
-    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: '850px' }}>
+    <div className="container" style={{ padding: '3.5rem 1.5rem', maxWidth: 'min(850px, 100%)' }}>
       <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
         <span className="badge badge-primary" style={{ marginBottom: '0.75rem' }}>
           اللوائح والسياسات الرسمية

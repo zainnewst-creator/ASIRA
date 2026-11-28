@@ -126,7 +126,7 @@ export const EditResearchModal: React.FC<EditResearchModalProps> = ({
 
   return (
     <div className="modal-overlay">
-      <div className="modal-content" style={{ maxWidth: '680px', maxHeight: '90vh', overflowY: 'auto' }}>
+      <div className="modal-content" style={{ maxWidth: 'min(680px, 95vw)', maxHeight: '90vh', overflowY: 'auto' }}>
         <button
           onClick={onClose}
           className="btn btn-ghost"
