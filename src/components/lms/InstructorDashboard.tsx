@@ -19,9 +19,6 @@ import {
   Video,
   ArrowRight,
   Users,
-  BarChart2,
-  Clock,
-  UserCheck,
   Archive,
   Check,
   X,
@@ -50,7 +47,6 @@ import {
   saveSubmission as fbSaveSubmission,
   saveExamAttempt as fbSaveExamAttempt,
   savePracticalGrade as fbSavePracticalGrade,
-  loadPracticalGrades as fbLoadPracticalGrades,
 } from '../../services/studentDataService';
 
 export interface InstructorDashboardProps {
@@ -806,6 +802,62 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
     }
   };
 
+  /** حساب ملخص تقدم ودرجات الطالب في المقرر الحالي */
+  const getStudentCourseMetrics = (st: MockPendingEnrollment) => {
+    const totalLessons =
+      curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) ||
+      currentCourse?.totalLessonsCount ||
+      1;
+    let completedLessonsCount = 0;
+    try {
+      const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
+      if (saved) {
+        completedLessonsCount = JSON.parse(saved).length;
+      }
+    } catch {
+      // تجاهل أخطاء قراءة التخزين المحلي
+    }
+    const lessonsPercent = Math.min(100, Math.round((completedLessonsCount / totalLessons) * 100));
+    const remainingLessons = Math.max(0, totalLessons - completedLessonsCount);
+
+    const stSubmissions = courseSubmissions.filter((s) => s.studentUid === st.studentUid);
+    const gradedSubmissions = stSubmissions.filter((s) => s.status === 'graded');
+    const totalAssigScore = gradedSubmissions.reduce((acc, s) => acc + (s.grade || 0), 0);
+    const totalCurriculumAssignments = curriculum.modules.reduce((acc, m) => acc + (m.assignments?.length || 0), 0);
+
+    const stExams = courseExamAttempts.filter((a) => a.studentUid === st.studentUid);
+    const examScore =
+      stExams.length > 0
+        ? stExams.reduce((acc, a) => acc + (a.officialGrade ?? a.calculatedScore ?? 0), 0)
+        : undefined;
+    const totalCurriculumExams = curriculum.modules.reduce((acc, m) => acc + (m.exams?.length || 0), 0);
+
+    const practicalEntry = practicalGrades[st.studentUid] || practicalGrades[st.id];
+    const practicalScore = practicalEntry?.score;
+    const hasPractical = practicalScore !== undefined;
+
+    const totalCumulative = (practicalScore || 0) + (examScore || 0) + totalAssigScore;
+    const isPassing = totalCumulative >= (currentCourse?.passingScore || 70);
+
+    return {
+      totalLessons,
+      completedLessonsCount,
+      lessonsPercent,
+      remainingLessons,
+      stSubmissions,
+      gradedSubmissions,
+      totalAssigScore,
+      totalCurriculumAssignments,
+      stExams,
+      examScore,
+      totalCurriculumExams,
+      practicalScore,
+      hasPractical,
+      totalCumulative,
+      isPassing,
+    };
+  };
+
   // 11. تصدير كشف الدرجات الأكاديمية بصيغة CSV المتوافقة مع Microsoft Excel واللغة العربية
   const handleExportGradesCSV = () => {
     const headers = [
@@ -821,46 +873,19 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       'الحالة الأكاديمية',
     ];
 
-    const totalLessons =
-      curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) ||
-      currentCourse?.totalLessonsCount ||
-      1;
-
     const rows = courseApprovedStudents.map((st) => {
-      let completedLessonsCount = 0;
-      try {
-        const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
-        if (saved) {
-          completedLessonsCount = JSON.parse(saved).length;
-        }
-      } catch {
-        // تجاهل أخطاء قراءة التخزين المحلي
-      }
-      const lessonsPercent = Math.min(100, Math.round((completedLessonsCount / totalLessons) * 100));
-
-      const stSubs = submissions.filter((s) => s.studentUid === st.studentUid && s.status === 'graded');
-      const totalAssigScore = stSubs.reduce((acc, s) => acc + (s.grade || 0), 0);
-
-      const stExams = examAttempts.filter((a) => a.studentUid === st.studentUid);
-      const examScore = stExams[0]?.officialGrade ?? stExams[0]?.calculatedScore ?? 0;
-
-      const practicalEntry = practicalGrades[st.studentUid] || practicalGrades[st.id];
-      const practicalScore = practicalEntry?.score ?? 0;
-
-      const totalCumulative = practicalScore + examScore + totalAssigScore;
-      const isPassing = totalCumulative >= (currentCourse?.passingScore || 70);
-
+      const m = getStudentCourseMetrics(st);
       return [
         st.studentName || '',
         st.university || 'غير محدد',
         st.specialty || 'عام',
         st.studentEmail || '',
-        `${lessonsPercent}%`,
-        totalAssigScore,
-        examScore,
-        practicalScore,
-        totalCumulative,
-        isPassing ? 'ناجح ومستوفٍ' : 'غير مستوفٍ',
+        `${m.lessonsPercent}%`,
+        m.totalAssigScore,
+        m.examScore ?? 0,
+        m.practicalScore ?? 0,
+        m.totalCumulative,
+        m.isPassing ? 'ناجح ومستوفٍ' : 'غير مستوفٍ',
       ];
     });
 
@@ -2552,37 +2577,23 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 </thead>
                 <tbody>
                   {courseApprovedStudents.map((st) => {
-                    // حساب المحاضرات المكتملة
-                    let completedLessonsCount = 0;
-                    try {
-                      const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
-                      if (saved) {
-                        completedLessonsCount = JSON.parse(saved).length;
-                      }
-                    } catch {}
-                    const totalLessons = curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) || currentCourse?.totalLessonsCount || 1;
-                    const lessonsPercent = Math.min(100, Math.round((completedLessonsCount / totalLessons) * 100));
-                    const remainingLessons = Math.max(0, totalLessons - completedLessonsCount);
-
-                    // حساب التكليفات
-                    const stSubmissions = submissions.filter(s => s.studentUid === st.studentUid);
-                    const gradedSubmissions = stSubmissions.filter(s => s.status === 'graded');
-                    const totalAssigScore = gradedSubmissions.reduce((acc, s) => acc + (s.grade || 0), 0);
-                    const totalCurriculumAssignments = curriculum.modules.reduce((acc, m) => acc + (m.assignments?.length || 0), 0);
-
-                    // حساب الاختبارات
-                    const stExams = examAttempts.filter(a => a.studentUid === st.studentUid);
-                    const examScore = stExams[0]?.officialGrade ?? stExams[0]?.calculatedScore;
-                    const totalCurriculumExams = curriculum.modules.reduce((acc, m) => acc + (m.exams?.length || 0), 0);
-
-                    // الامتحان العملي
-                    const practicalEntry = practicalGrades[st.studentUid] || practicalGrades[st.id];
-                    const practicalScore = practicalEntry?.score;
-
-                    // مجموع الدرجات إن توفر
-                    const hasPractical = practicalScore !== undefined;
-                    const totalCumulative = (practicalScore || 0) + (examScore || 0) + totalAssigScore;
-                    const isPassing = totalCumulative >= (currentCourse?.passingScore || 70);
+                    const {
+                      totalLessons,
+                      completedLessonsCount,
+                      lessonsPercent,
+                      remainingLessons,
+                      stSubmissions,
+                      gradedSubmissions,
+                      totalAssigScore,
+                      totalCurriculumAssignments,
+                      stExams,
+                      examScore,
+                      totalCurriculumExams,
+                      practicalScore,
+                      hasPractical,
+                      totalCumulative,
+                      isPassing,
+                    } = getStudentCourseMetrics(st);
 
                     return (
                       <tr key={st.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
@@ -2626,7 +2637,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                             <strong>{stExams.length}</strong> من أصل {totalCurriculumExams} اختبار
                           </div>
                           <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
-                            الدرجة: {examScore !== undefined ? `${examScore} / 30` : 'لم يُقدم بعد'}
+                            الدرجة: {examScore !== undefined ? `${examScore} درجة` : 'لم يُقدم بعد'}
                           </div>
                         </td>
 
