@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, LogOut, ShieldCheck } from 'lucide-react';
+import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, LogOut, ShieldCheck, Settings } from 'lucide-react';
+import { NotificationBell } from './NotificationBell';
 
 interface NavbarProps {
   currentTab: string;
@@ -7,9 +8,10 @@ interface NavbarProps {
   isDark: boolean;
   toggleTheme: () => void;
   onOpenAuth: () => void;
-  currentUser?: { name: string; role: string } | null;
+  currentUser?: { uid?: string; name: string; role: string } | null;
   onLogout?: () => void;
   onOpenVerifyCert?: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -21,6 +23,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentUser,
   onLogout,
   onOpenVerifyCert,
+  onOpenProfile,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -130,6 +133,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* أدوات الهيدر (الوضع الداكن والدخول للبوابة الأكاديمية + زر الهامبرغر للجوال) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          {currentUser?.uid && <NotificationBell userUid={currentUser.uid} />}
+
           <button
             onClick={toggleTheme}
             className="btn btn-ghost"
@@ -150,8 +155,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                   style={{ fontSize: '0.85rem' }}
                 >
                   <UserCircle2 size={17} />
-                  <span>لوحة التحكم ({currentUser.name})</span>
+                  <span style={{ maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>لوحة التحكم ({currentUser.name})</span>
                 </button>
+                {onOpenProfile && (
+                  <button
+                    onClick={onOpenProfile}
+                    className="btn btn-ghost"
+                    id="navbar-profile-btn"
+                    title="الملف الشخصي الأكاديمي"
+                    style={{ padding: '0.45rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    <Settings size={18} />
+                  </button>
+                )}
                 {onLogout && (
                   <button
                     onClick={onLogout}
@@ -272,6 +288,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <UserCircle2 size={18} />
                   <span>الدخول للوحة التعليم ({currentUser.name})</span>
                 </button>
+                {onOpenProfile && (
+                  <button
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onOpenProfile();
+                    }}
+                    className="btn btn-outline"
+                    style={{ width: '100%', justifyContent: 'center', padding: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                  >
+                    <Settings size={16} />
+                    <span>الملف الشخصي الأكاديمي</span>
+                  </button>
+                )}
                 {onLogout && (
                   <button
                     onClick={() => {

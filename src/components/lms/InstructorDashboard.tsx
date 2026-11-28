@@ -265,12 +265,13 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       if (data.submissions && Object.keys(data.submissions).length > 0) {
         const fbSubs: MockStudentSubmission[] = [];
         Object.entries(data.submissions).forEach(([uid, subs]) => {
+          const enrolled = enrollments?.find((e) => e.studentUid === uid);
           subs.forEach((sub) => {
             fbSubs.push({
               id: sub.assignmentId || `sub-fb-${uid}`,
               studentUid: uid,
-              studentName: uid,
-              university: 'باحث أكاديمي',
+              studentName: sub.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: sub.studentUniversity || enrolled?.university || 'باحث أكاديمي',
               assignmentTitle: sub.assignmentTitle,
               version: sub.version,
               driveFileUrl: sub.driveFileUrl,
@@ -300,13 +301,14 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       if (data.examAttempts && Object.keys(data.examAttempts).length > 0) {
         const fbAtts: MockExamAttemptForInstructor[] = [];
         Object.entries(data.examAttempts).forEach(([uid, attempts]) => {
+          const enrolled = enrollments?.find((e) => e.studentUid === uid);
           attempts.forEach((att) => {
             fbAtts.push({
               id: `exam-att-${uid}-${att.examId}`,
               studentUid: uid,
-              studentName: uid,
-              university: 'باحث أكاديمي',
-              examTitle: att.examId,
+              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
+              examTitle: att.examTitle || att.examId,
               calculatedScore: att.calculatedScore,
               maxScore: 30,
               status: 'pending_review',

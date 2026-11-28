@@ -806,7 +806,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
         {/* إذا لم يكن الطالب مسجلاً في أي كورس بعد */}
         {courses.length === 0 ? (
-          <div className="card" style={{ textAlign: 'center', padding: '3.5rem 1.5rem', maxWidth: '620px', margin: '2rem auto' }}>
+          <div className="card" style={{ textAlign: 'center', padding: '3.5rem 1.5rem', maxWidth: 'min(620px, 100%)', margin: '2rem auto' }}>
             <div style={{
               width: '64px',
               height: '64px',
@@ -1028,7 +1028,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 2. تبويب: مشغل الدروس والمحاضرات (Real YouTube Iframe & Notebook) */}
       {activeTab === 'learn' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1.5rem', alignItems: 'start' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '1.5rem', alignItems: 'start' }}>
           {/* مشغل الفيديو والمحتوى */}
           <div className="card" style={{ padding: '1.5rem' }}>
             {/* مشغل الفيديو أو شاشة القفل الأكاديمي الإلزامي */}
@@ -1480,7 +1480,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 3. تبويب: تسليم التكليفات وملاحظات المشرف */}
       {activeTab === 'assignments' && (
-        <div style={{ maxWidth: '850px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        <div style={{ maxWidth: 'min(850px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           {allAssignments.length > 1 && (
             <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
               {allAssignments.map((asg, idx) => {
@@ -1675,7 +1675,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 4. تبويب الاختبارات الإلكترونية التفاعلية (Interactive MCQ Engine) */}
       {activeTab === 'exam' && (
-        <div style={{ maxWidth: '820px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div style={{ maxWidth: 'min(820px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {allExams.length > 1 && (
             <div style={{ display: 'flex', gap: '0.5rem', overflowX: 'auto', paddingBottom: '0.25rem' }}>
               {allExams.map((ex, idx) => {
@@ -1879,7 +1879,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
       {/* 5. تبويب السجل الأكاديمي والشهادة */}
       {activeTab === 'transcript' && (
-        <div className="card" style={{ maxWidth: '850px', margin: '0 auto' }}>
+        <div className="card" style={{ maxWidth: 'min(850px, 100%)', margin: '0 auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
             <div>
               <h2 style={{ fontSize: '1.35rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
@@ -1908,14 +1908,22 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '0.75rem' }}>التكليف العملي (Assignment)</td>
                   <td style={{ padding: '0.75rem', fontWeight: 800 }}>{assignmentScore}</td>
-                  <td style={{ padding: '0.75rem' }}>{studentSubmission?.maxScore || curriculum.modules.flatMap(m => m.assignments || [])[0]?.maxScore || 20}</td>
+                  <td style={{ padding: '0.75rem' }}>
+                    {allAssignments.length > 0
+                      ? allAssignments.reduce((sum, a) => sum + (a.maxScore || 20), 0)
+                      : (studentSubmission?.maxScore || 20)}
+                  </td>
                   <td style={{ padding: '0.75rem' }}>{assignmentScore > 0 ? <span className="badge badge-emerald">معتمد</span> : <span className="badge badge-subtle">لم يُرصد</span>}</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
-                  <td style={{ padding: '0.75rem' }}>اختبار منتصف المسار النظري</td>
+                  <td style={{ padding: '0.75rem' }}>الاختبارات النظرية (Theory Exams)</td>
                   <td style={{ padding: '0.75rem', fontWeight: 800 }}>{examScore}</td>
-                  <td style={{ padding: '0.75rem' }}>{examMaxScoreVal || dynamicMaxScore}</td>
-                  <td style={{ padding: '0.75rem' }}>{examSubmitted ? <span className="badge badge-emerald">معتمد</span> : <span className="badge badge-subtle">لم يُرصد</span>}</td>
+                  <td style={{ padding: '0.75rem' }}>
+                    {allExams.length > 0
+                      ? allExams.reduce((sum, e) => sum + ((e.questions || []).reduce((qs, q) => qs + q.points, 0) || e.maxScore || 30), 0)
+                      : (examMaxScoreVal || dynamicMaxScore)}
+                  </td>
+                  <td style={{ padding: '0.75rem' }}>{(examSubmitted || examScore > 0) ? <span className="badge badge-emerald">معتمد</span> : <span className="badge badge-subtle">لم يُرصد</span>}</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '0.75rem' }}>الامتحان العملي الحضوري</td>
@@ -2088,7 +2096,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                   {/* مسار مراحل إعداد وتوقيع الشهادة */}
                   <div style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(min(180px, 100%), 1fr))',
                     gap: '0.75rem',
                     background: 'var(--bg-card)',
                     padding: '1rem',

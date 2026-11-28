@@ -10,7 +10,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenVerifyCert }) 
   return (
     <footer className="footer">
       <div className="container">
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '3rem', marginBottom: '3rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '3rem', marginBottom: '3rem' }}>
           
           {/* عمود التعريف بالمنتدى */}
           <div>

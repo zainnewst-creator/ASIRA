@@ -26,6 +26,7 @@ import {
   loadPracticalGrades as fbLoadPracticalGrades,
 } from '../services/studentDataService';
 import { logAuditEvent } from '../services/auditService';
+import { sendNotification } from '../services/notificationService';
 import { db } from '../services/firebaseConfig';
 import { collection, getDocs, query, orderBy, limit } from 'firebase/firestore';
 import {
@@ -34,7 +35,8 @@ import {
   ShieldCheck,
   ArrowRight,
   LogOut,
-  Sparkles
+  Sparkles,
+  UserCircle2
 } from 'lucide-react';
 
 interface LmsDashboardPreviewProps {
@@ -73,6 +75,7 @@ interface LmsDashboardPreviewProps {
   onNavigateTab?: (tab: string) => void;
   onLogout: () => void;
   onBackToPortal: () => void;
+  onOpenProfile?: () => void;
 }
 
 export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
@@ -105,6 +108,7 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
   onNavigateTab,
   onLogout,
   onBackToPortal,
+  onOpenProfile,
 }) => {
   // الدور النشط
   const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
@@ -322,6 +326,23 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
         submittedAt: updated.submittedAt,
         revisionNotes: updated.revisionNotes || '',
       }).catch(() => { });
+
+      // إرسال إشعار للطالب عند التصحيح أو طلب التعديل
+      if (updated.status === 'graded') {
+        sendNotification(
+          updated.studentUid,
+          'تم تصحيح تكليفك الأكاديمي',
+          `رصد المشرف درجة (${updated.grade ?? 0}/${updated.maxScore}) لتكليف "${updated.assignmentTitle}".`,
+          'grading'
+        ).catch(() => {});
+      } else if (updated.status === 'revision_required') {
+        sendNotification(
+          updated.studentUid,
+          'مطلوب تعديل التكليف الأكاديمي',
+          `طلب المشرف مراجعة وتعديل تكليف "${updated.assignmentTitle}": ${updated.revisionNotes || 'يرجى الاطلاع على الملاحظات.'}`,
+          'grading'
+        ).catch(() => {});
+      }
     }
   };
 
@@ -364,6 +385,13 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
         examSubmitted: true,
         submittedAt: updated.submittedAt || new Date().toISOString(),
       }).catch(() => { });
+
+      sendNotification(
+        updated.studentUid,
+        'اعتماد درجة الاختبار النظري',
+        `تم اعتماد الدرجة الرسمية (${updated.officialGrade ?? updated.calculatedScore ?? 0}/${updated.maxScore}) لاختبار "${updated.examTitle}".`,
+        'grading'
+      ).catch(() => {});
     }
   };
 
@@ -557,9 +585,9 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
       <div className="container">
 
         {/* شريط رأس لوحة التحكم الأكاديمية */}
-        <div className="card" style={{ marginBottom: '2rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderTop: '4px solid var(--primary-600)' }}>
+        <div className="card lms-dashboard-header" style={{ marginBottom: '2rem', borderTop: '4px solid var(--primary-600)' }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
               <span className={`badge ${activeRole === 'admin' ? 'badge-gold' : activeRole === 'instructor' ? 'badge-emerald' : 'badge-primary'}`}>
                 {activeRole === 'admin' ? '🛡️ لوحة تحكم المدير العام' : activeRole === 'instructor' ? '👨‍🏫 لوحة تحكم المدرس الأكاديمي' : '👨‍🎓 لوحة تحكم الطالب'}
               </span>
@@ -570,7 +598,13 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
             </h1>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="lms-dashboard-header-actions">
+            {onOpenProfile && (
+              <button onClick={onOpenProfile} className="btn btn-outline" style={{ fontSize: '0.85rem' }}>
+                <UserCircle2 size={15} />
+                <span>الملف الشخصي</span>
+              </button>
+            )}
             <button onClick={onBackToPortal} className="btn btn-outline" style={{ fontSize: '0.85rem' }}>
               <ArrowRight size={14} />
               <span>العودة لواجهة المنتدى العامة</span>

@@ -11,6 +11,8 @@ import { PoliciesPage } from './pages/PoliciesPage';
 import { LmsDashboardPreview } from './pages/LmsDashboardPreview';
 import { AuthModal } from './components/AuthModal';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
+import { ProfileModal } from './components/ProfileModal';
+import { sendNotification } from './services/notificationService';
 import { Course, ResearchPaper, UserRole } from './types';
 import { INITIAL_COURSES, INITIAL_RESEARCHES, INITIAL_CURRICULA, MockCourseCurriculum, MockPendingEnrollment, MockCertificateRequest } from './data/mockData';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
@@ -24,6 +26,7 @@ export const App: React.FC = () => {
   const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
   const [isVerifyCertOpen, setIsVerifyCertOpen] = useState<boolean>(false);
   const [verifyCertInitialCode, setVerifyCertInitialCode] = useState<string>('');
+  const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [currentUser, setCurrentUser] = useState<{ uid?: string; name: string; role: UserRole; email: string } | null>(() => {
     try {
       const saved = localStorage.getItem('asira_current_user');
@@ -317,6 +320,23 @@ export const App: React.FC = () => {
             signedPdfDriveUrl: finalPdfUrl,
           }, { merge: true });
         }
+
+        // إرسال إشعار للطالب عند تحديث حالة الشهادة
+        if (targetReq?.studentUid && (status === 'issued' || status === 'processing' || status === 'rejected')) {
+          const title =
+            status === 'issued'
+              ? 'تم إصدار وتوقيع شهادتك الأكاديمية'
+              : status === 'processing'
+              ? 'جاري تجهيز وتدقيق شهادتك'
+              : 'تحديث بشأن طلب الشهادة الأكاديمية';
+          const msg =
+            status === 'issued'
+              ? `مبارك! تم إصدار شهادة مقرر "${targetReq.courseTitle}" برقم تحقق (${finalCode}) وهي متاحة الآن للتحميل.`
+              : status === 'processing'
+              ? `طلب الشهادة لمقرر "${targetReq.courseTitle}" قيد المراجعة والتوقيع حالياً.`
+              : `تم رفض طلب الشهادة لمقرر "${targetReq.courseTitle}": ${notes || 'يرجى مراجعة الإدارة الأكاديمية.'}`;
+          sendNotification(targetReq.studentUid, title, msg, 'certificate').catch(() => {});
+        }
       } catch {}
       return next;
     });
@@ -337,6 +357,7 @@ export const App: React.FC = () => {
   });
 
   const handleApproveEnrollment = (id: string) => {
+    const target = enrollments.find((e) => e.id === id);
     setEnrollments((prev) => {
       const updated = prev.map((e) => (e.id === id ? { ...e, status: 'approved' as const } : e));
       try {
@@ -347,9 +368,18 @@ export const App: React.FC = () => {
     try {
       updateDoc(doc(db, 'enrollments', id), { status: 'approved' });
     } catch {}
+    if (target?.studentUid) {
+      sendNotification(
+        target.studentUid,
+        'تم قبول التحاقك بالمقرر الأكاديمي',
+        `تمت الموافقة على طلب انضمامك لمقرر "${target.courseTitle}". يمكنك بدء مشاهدة المحاضرات الآن من لوحة التعلم.`,
+        'enrollment'
+      ).catch(() => {});
+    }
   };
 
   const handleRejectEnrollment = (id: string) => {
+    const target = enrollments.find((e) => e.id === id);
     setEnrollments((prev) => {
       const updated = prev.map((e) => (e.id === id ? { ...e, status: 'rejected' as const } : e));
       try {
@@ -360,6 +390,14 @@ export const App: React.FC = () => {
     try {
       updateDoc(doc(db, 'enrollments', id), { status: 'rejected' });
     } catch {}
+    if (target?.studentUid) {
+      sendNotification(
+        target.studentUid,
+        'تحديث بشأن طلب الالتحاق',
+        `نأسف، لم تتم الموافقة على طلب التحاقك بمقرر "${target.courseTitle}" في الوقت الحالي.`,
+        'enrollment'
+      ).catch(() => {});
+    }
   };
 
   const handleArchiveEnrollment = (id: string) => {
@@ -787,6 +825,28 @@ export const App: React.FC = () => {
     setCurrentTab('home');
   };
 
+  const handleProfileUpdated = (updates: {
+    name: string;
+    university: string;
+    specialty: string;
+    academicLevel: string;
+  }) => {
+    setCurrentUser((prev) => (prev ? { ...prev, name: updates.name } : prev));
+    if (currentUser?.uid) {
+      setUsersList((prev) => {
+        const next = prev.map((u) =>
+          u.uid === currentUser.uid
+            ? { ...u, name: updates.name, university: updates.university }
+            : u
+        );
+        try {
+          localStorage.setItem('asira_users', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
       {/* الهيدر العلوي */}
@@ -802,6 +862,7 @@ export const App: React.FC = () => {
           setVerifyCertInitialCode('');
           setIsVerifyCertOpen(true);
         }}
+        onOpenProfile={() => setIsProfileOpen(true)}
       />
 
       {/* محتوى الصفحة النشطة */}
@@ -876,6 +937,7 @@ export const App: React.FC = () => {
             onNavigateTab={(tab) => setCurrentTab(tab)}
             onLogout={handleLogout}
             onBackToPortal={() => setCurrentTab('home')}
+            onOpenProfile={() => setIsProfileOpen(true)}
           />
         )}
       </main>
@@ -895,6 +957,17 @@ export const App: React.FC = () => {
         onClose={() => setIsVerifyCertOpen(false)}
         initialCode={verifyCertInitialCode}
       />
+
+      {/* نافذة الملف الشخصي الأكاديمي */}
+      {currentUser && (
+        <ProfileModal
+          isOpen={isProfileOpen}
+          onClose={() => setIsProfileOpen(false)}
+          currentUser={currentUser}
+          initialUniversity={usersList.find((u) => u.uid === currentUser.uid)?.university || ''}
+          onProfileUpdated={handleProfileUpdated}
+        />
+      )}
 
       {/* نافذة تسجيل الدخول وحماية الصلاحيات */}
       <AuthModal

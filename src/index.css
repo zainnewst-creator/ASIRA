@@ -321,12 +321,34 @@ select option {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
+  scroll-snap-type: x mandatory;
+  -ms-overflow-style: -ms-autohiding-scrollbar;
+  position: relative;
+}
+.lms-tabs-bar::after {
+  content: '';
+  position: sticky;
+  left: 0;
+  min-width: 2rem;
+  flex-shrink: 0;
+  background: linear-gradient(to right, transparent, var(--bg-card));
+  pointer-events: none;
+}
+[dir="rtl"] .lms-tabs-bar::after,
+.lms-tabs-bar::after {
+  left: auto;
+  right: 0;
+  background: linear-gradient(to left, transparent, var(--bg-card));
 }
 .lms-tab-btn {
   flex-shrink: 0;
   white-space: nowrap;
   font-size: 0.88rem;
   padding: 0.5rem 0.9rem;
+  scroll-snap-align: start;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
 }
 
 /* حاوية الجداول المتجاوبة للأجهزة الذكية */
@@ -526,7 +548,7 @@ select option {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
   gap: 1.75rem;
 }
 
@@ -571,6 +593,14 @@ select option {
   position: relative;
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+
+/* زر إغلاق النافذة المنبثقة ثابت ومرئي */
+.modal-close-btn {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  float: left;
 }
 
 .modal-content::-webkit-scrollbar,
@@ -639,6 +669,20 @@ select option {
   }
 }
 
+@media (max-width: 1024px) {
+  .grid-3 {
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1.25rem;
+  }
+  .grid-2 {
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+  }
+  .hero-title {
+    font-size: 2.5rem;
+  }
+}
+
 @media (max-width: 768px) {
   .hero-title {
     font-size: 2rem;
@@ -676,9 +720,11 @@ select option {
     padding-left: 1rem;
     padding-right: 1rem;
   }
-  .modal-content {
+  /* تجاوز النوافذ المنبثقة بقوة (يتغلب على inline styles) */
+  .modal-content,
+  .modal-card {
     padding: 1.25rem 1rem;
-    max-width: 95vw;
+    max-width: 95vw !important;
     max-height: 90vh;
     overflow-y: auto;
   }
@@ -686,6 +732,30 @@ select option {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     margin-bottom: 1rem;
+  }
+  /* تكييف أزرار البطل في شاشات الجوال المتوسطة */
+  .hero-actions .btn {
+    font-size: 0.88rem;
+    padding: 0.55rem 1rem;
+  }
+  /* تكييف شريط التبويبات */
+  .lms-tab-btn {
+    font-size: 0.82rem;
+    padding: 0.45rem 0.7rem;
+  }
+  /* تقليص رأس لوحة التحكم */
+  .lms-dashboard-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    text-align: center;
+  }
+  .lms-dashboard-header-actions {
+    justify-content: center !important;
+    flex-wrap: wrap;
+  }
+  /* تكييف النوافذ ذات inline maxWidth */
+  div[style*="maxWidth"] {
+    max-width: 100% !important;
   }
 }
 
@@ -709,6 +779,148 @@ select option {
   }
   .card {
     padding: 1rem;
+  }
+  /* أزرار البطل أصغر */
+  .hero-actions .btn {
+    font-size: 0.82rem;
+    padding: 0.45rem 0.75rem;
+  }
+  .hero-actions {
+    gap: 0.5rem;
+  }
+  /* التبويبات على شاشات صغيرة جداً */
+  .lms-tab-btn {
+    font-size: 0.78rem;
+    padding: 0.4rem 0.6rem;
+  }
+  /* الإحصائيات */
+  .stat-number {
+    font-size: 1.75rem;
+  }
+  .stat-label {
+    font-size: 0.82rem;
+  }
+  /* تعديل الفوتر grid */
+  .footer .container > div:first-child {
+    grid-template-columns: 1fr !important;
+    gap: 2rem !important;
+  }
+}
+
+/* نقطة توقف إضافية للأجهزة شديدة الصغر (320px) */
+@media (max-width: 360px) {
+  .container {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+  .hero-title {
+    font-size: 1.5rem;
+  }
+  .hero-subtitle {
+    font-size: 0.9rem;
+  }
+  .card {
+    padding: 0.75rem;
+  }
+  .modal-content,
+  .modal-card {
+    padding: 0.85rem 0.65rem;
+    border-radius: var(--radius-md);
+  }
+  .btn {
+    padding: 0.4rem 0.65rem;
+    font-size: 0.8rem;
+  }
+  .lms-tab-btn {
+    font-size: 0.74rem;
+    padding: 0.35rem 0.5rem;
+  }
+  .stat-box {
+    padding: 1rem;
+  }
+  .badge {
+    font-size: 0.72rem;
+    padding: 0.2rem 0.5rem;
+  }
+}
+
+/* أدوات مساعدة للتوافق (Responsive Utilities) */
+.text-truncate {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lms-section-container {
+  width: 100%;
+  max-width: min(850px, 100%);
+  margin: 0 auto;
+}
+
+.lms-modal-wide {
+  width: 100%;
+  max-width: min(720px, 95vw);
+}
+
+.lms-modal-narrow {
+  width: 100%;
+  max-width: min(540px, 95vw);
+}
+
+/* رأس لوحة التحكم متجاوب */
+.lms-dashboard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.lms-dashboard-header-actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* حاوية محتوى LMS بدون inline maxWidth */
+.lms-content-box {
+  width: 100%;
+  max-width: min(850px, 100%);
+  margin: 0 auto;
+  padding: 0;
+}
+
+/* أهداف اللمس الآمنة (Touch-friendly targets) */
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .lms-tab-btn {
+    min-height: 44px;
+  }
+  .nav-link {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  input, select, textarea {
+    min-height: 44px;
+  }
+}
+
+/* دعم Safe Area (للشاشات ذات النتوء مثل iPhone) */
+@supports (padding: env(safe-area-inset-bottom)) {
+  .footer {
+    padding-bottom: calc(2rem + env(safe-area-inset-bottom));
+  }
+  .navbar {
+    padding-top: env(safe-area-inset-top);
+  }
+  .modal-overlay {
+    padding: calc(1rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right)) calc(1rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left));
   }
 }
 

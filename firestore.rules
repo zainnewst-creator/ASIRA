@@ -347,6 +347,18 @@ service cloud.firestore {
       allow update, delete: if false; // سجل تاريخي غير قابل للتلاعب أو الحذف
     }
 
+    // ==========================================
+    // 8. الإشعارات الأكاديمية (In-Platform Notifications)
+    // ==========================================
+    match /notifications/{notifId} {
+      allow read: if isSignedIn() && (resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isAdmin() || isInstructor();
+      allow update: if isSignedIn() &&
+        resource.data.recipientUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.recipientUid == request.auth.uid);
+    }
+
     // إغلاق أي مسارات أخرى غير معرفة
     match /{document=**} {
       allow read, write: if false;
