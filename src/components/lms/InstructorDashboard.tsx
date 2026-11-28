@@ -810,46 +810,83 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const handleExportGradesCSV = () => {
     const headers = [
       'اسم الطالب',
-      'البريد الإلكتروني',
       'الجامعة',
       'التخصص',
-      'التكليفات المصححة (درجة)',
-      'الاختبارات النظرية (درجة)',
-      'الامتحان العملي (50)',
+      'البريد الإلكتروني',
+      'نسبة المحاضرات (%)',
+      'درجة التكليفات',
+      'درجة الاختبار النظري',
+      'درجة الامتحان العملي',
       'المجموع التراكمي',
-      'الحالة',
+      'الحالة الأكاديمية',
     ];
+
+    const totalLessons =
+      curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) ||
+      currentCourse?.totalLessonsCount ||
+      1;
+
     const rows = courseApprovedStudents.map((st) => {
+      let completedLessonsCount = 0;
+      try {
+        const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
+        if (saved) {
+          completedLessonsCount = JSON.parse(saved).length;
+        }
+      } catch {
+        // تجاهل أخطاء قراءة التخزين المحلي
+      }
+      const lessonsPercent = Math.min(100, Math.round((completedLessonsCount / totalLessons) * 100));
+
       const stSubs = submissions.filter((s) => s.studentUid === st.studentUid && s.status === 'graded');
-      const assigScore = stSubs.reduce((acc, s) => acc + (s.grade || 0), 0);
+      const totalAssigScore = stSubs.reduce((acc, s) => acc + (s.grade || 0), 0);
+
       const stExams = examAttempts.filter((a) => a.studentUid === st.studentUid);
       const examScore = stExams[0]?.officialGrade ?? stExams[0]?.calculatedScore ?? 0;
+
       const practicalEntry = practicalGrades[st.studentUid] || practicalGrades[st.id];
       const practicalScore = practicalEntry?.score ?? 0;
-      const total = assigScore + examScore + practicalScore;
-      const passing = total >= (currentCourse?.passingScore || 70) ? 'ناجح' : 'قيد المتابعة';
+
+      const totalCumulative = practicalScore + examScore + totalAssigScore;
+      const isPassing = totalCumulative >= (currentCourse?.passingScore || 70);
+
       return [
         st.studentName || '',
+        st.university || 'غير محدد',
+        st.specialty || 'عام',
         st.studentEmail || '',
-        st.university || '',
-        st.specialty || '',
-        String(assigScore),
-        String(examScore),
-        String(practicalScore),
-        String(total),
-        passing,
-      ].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',');
+        `${lessonsPercent}%`,
+        totalAssigScore,
+        examScore,
+        practicalScore,
+        totalCumulative,
+        isPassing ? 'ناجح ومستوفٍ' : 'غير مستوفٍ',
+      ];
     });
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+
+    const csvContent =
+      '\uFEFF' +
+      [
+        headers.join(','),
+        ...rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')),
+      ].join('\r\n');
+
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `grades_${currentCourse?.code || 'course'}_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('href', url);
+    link.setAttribute(
+      'download',
+      `كشف_درجات_${currentCourse?.code || 'ASIRA'}_${new Date().toISOString().slice(0, 10)}.csv`
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+
+    if (onLogAudit) {
+      onLogAudit('تصدير كشف درجات', `قام المحاضر بتصدير كشف درجات المقرر ${currentCourse?.code || ''} بصيغة CSV`);
+    }
   };
 
   return (
@@ -1924,59 +1961,76 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                     {mod.lessons && mod.lessons.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
                         <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                          🎥 المحاضرات المسجلة ({mod.lessons.length}):
+                          🎥 المحاضرات والدروس المسجلة ({mod.lessons.length}):
                         </span>
-                        {mod.lessons.map((les) => (
-                          <div
-                            key={les.id}
-                            style={{
-                              padding: '0.65rem 0.85rem',
-                              background: 'var(--bg-card)',
-                              border: '1px solid var(--border-color)',
-                              borderRadius: 'var(--radius-sm)',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              flexWrap: 'wrap',
-                              gap: '0.5rem',
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <PlayCircle size={16} color="var(--primary-600)" />
-                              <strong style={{ fontSize: '0.88rem' }}>{les.title}</strong>
-                              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({les.durationMinutes} دقيقة)</span>
-                            </div>
+                        {mod.lessons.map((les) => {
+                          const isAudio = les.mediaType === 'audio' || !!(les.audioUrl || les.driveAudioUrl);
+                          return (
+                            <div
+                              key={les.id}
+                              style={{
+                                padding: '0.65rem 0.85rem',
+                                background: 'var(--bg-card)',
+                                border: '1px solid var(--border-color)',
+                                borderRadius: 'var(--radius-sm)',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                flexWrap: 'wrap',
+                                gap: '0.5rem',
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', minWidth: 0 }}>
+                                {isAudio ? (
+                                  <Headphones size={16} color="#3b82f6" style={{ flexShrink: 0 }} />
+                                ) : (
+                                  <PlayCircle size={16} color="var(--primary-600)" style={{ flexShrink: 0 }} />
+                                )}
+                                <strong style={{ fontSize: '0.88rem' }}>{les.title}</strong>
+                                <span style={{
+                                  fontSize: '0.7rem',
+                                  background: isAudio ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                                  color: isAudio ? '#60a5fa' : '#34d399',
+                                  padding: '0.1rem 0.45rem',
+                                  borderRadius: '4px',
+                                  fontWeight: 700
+                                }}>
+                                  {isAudio ? 'تسجيل صوتي' : 'فيديو'}
+                                </span>
+                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({les.durationMinutes} دقيقة)</span>
+                              </div>
 
-                            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-                              <button
-                                onClick={() => setPreviewLesson(les)}
-                                className="btn btn-outline"
-                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                              >
-                                <span>معاينة</span>
-                              </button>
-                              {les.drivePdfUrl && (
-                                <a
-                                  href={sanitizeUrl(les.drivePdfUrl)}
-                                  target="_blank"
-                                  rel="noreferrer"
+                              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                <button
+                                  onClick={() => setPreviewLesson(les)}
                                   className="btn btn-outline"
                                   style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
                                 >
-                                  <span>السلايدات</span>
-                                </a>
-                              )}
-                              <button
-                                onClick={() => handleDeleteLesson(mod.id, les.id, les.title)}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
-                                title="حذف هذا الدرس"
-                              >
-                                <Trash2 size={13} />
-                              </button>
+                                  <span>معاينة</span>
+                                </button>
+                                {les.drivePdfUrl && (
+                                  <a
+                                    href={sanitizeUrl(les.drivePdfUrl)}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-outline"
+                                    style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                  >
+                                    <span>السلايدات</span>
+                                  </a>
+                                )}
+                                <button
+                                  onClick={() => handleDeleteLesson(mod.id, les.id, les.title)}
+                                  className="btn btn-ghost"
+                                  style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
+                                  title="حذف هذا الدرس"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 
@@ -3178,7 +3232,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 </div>
               ) : (
                 <div>
-                  <label htmlFor="new-lesson-audio" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>رابط التسجيل الصوتي من Google Drive أو ملف صوتي *</label>
+                  <label htmlFor="new-lesson-audio" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>رابط التسجيل الصوتي من Google Drive أو ملف صوتي مباشر (MP3/WAV) *</label>
                   <input 
                     id="new-lesson-audio"
                     name="newLessonAudio"
@@ -3186,11 +3240,11 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                     required 
                     value={newLessonAudio} 
                     onChange={(e) => setNewLessonAudio(e.target.value)} 
-                    placeholder="https://drive.google.com/file/d/..." 
+                    placeholder="https://drive.google.com/file/d/... أو رابط ملف MP3" 
                     style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }} 
                   />
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.25rem' }}>
-                    💡 ارفع التسجيل الصوتي لـ Google Drive واضبط المشاركة على "أي شخص لديه الرابط (Viewer)".
+                    💡 يدعم مشغل المنصة روابط Google Drive المباشرة (مع ضبط المشاركة على &quot;أي شخص لديه الرابط - مشاهد&quot;) وروابط ملفات الصوت المباشرة (MP3 / WAV / M4A).
                   </span>
                 </div>
               )}
@@ -3277,7 +3331,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                   style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', fontFamily: 'var(--font-arabic)' }}
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '1rem' }}>
                 <div>
                   <label htmlFor="assignment-max-score" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>الدرجة القصوى</label>
                   <input
@@ -3335,7 +3389,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
             </p>
 
             <form onSubmit={handleSaveExam} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '1rem' }}>
                 <div>
                   <label htmlFor="exam-target-module" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>الوحدة الدراسية (المديول) المستهدف *</label>
                   <select
@@ -3381,7 +3435,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '1rem' }}>
                 <div>
                   <label htmlFor="exam-duration" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>المدة بالدقائق</label>
                   <input
@@ -3424,7 +3478,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                   placeholder="نص السؤال..."
                   style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-main)', marginBottom: '0.5rem', fontSize: '0.85rem' }}
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: '0.5rem', marginBottom: '0.5rem' }}>
                   <input
                     id="new-opt-a"
                     name="newOptA"
@@ -3462,7 +3516,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                     style={{ padding: '0.45rem', fontSize: '0.82rem', borderRadius: '4px', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-main)' }}
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.82rem' }}>
                     <label htmlFor="new-correct-opt">الخيار الصحيح:</label>
                     <select
@@ -3494,68 +3548,208 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
         </div>
       )}
 
-      {/* نافذة معاينة ملخص وتفاصيل الاختبار المحفوظ */}
-      {examSummaryModal && (
-        <div className="modal-overlay">
-          <div className="modal-content" style={{ maxWidth: 'min(680px, 95vw)', maxHeight: '85vh', overflowY: 'auto' }}>
-            <button onClick={() => setExamSummaryModal(null)} className="btn btn-ghost" style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}>✕</button>
-            <div style={{ marginBottom: '1rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.85rem' }}>
-              <span className="badge badge-gold" style={{ marginBottom: '0.4rem' }}>
-                {examSummaryModal.examType === 'quiz' ? 'كويز سريع' : examSummaryModal.examType === 'theory' ? 'نظري Mid-Term' : 'امتحان شامل'}
-              </span>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0.25rem 0' }}>{examSummaryModal.title}</h3>
-              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.4rem' }}>
-                <span>⏱️ المدة: <strong>{examSummaryModal.durationMinutes} دقيقة</strong></span>
-                <span>🏆 الدرجة: <strong>{examSummaryModal.maxScore} درجة</strong></span>
-                <span>📝 عدد الأسئلة: <strong>{examSummaryModal.questions?.length || 0} سؤال</strong></span>
-              </div>
-            </div>
+      {/* نافذة معاينة الدرس الأكاديمي */}
+      {previewLesson && (
+        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setPreviewLesson(null); }}>
+          <div className="modal-content" style={{ maxWidth: 'min(720px, 95vw)', maxHeight: '90dvh', overflowY: 'auto' }}>
+            <button
+              onClick={() => setPreviewLesson(null)}
+              className="btn btn-ghost"
+              style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
+            >
+              ✕
+            </button>
+            <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <Eye size={20} color="var(--primary-600)" />
+              <span>معاينة الدرس الأكاديمي: {previewLesson.title}</span>
+            </h3>
 
-            {(!examSummaryModal.questions || examSummaryModal.questions.length === 0) ? (
-              <div style={{ padding: '1.5rem', textAlign: 'center', color: 'var(--text-muted)', background: 'var(--bg-main)', borderRadius: 'var(--radius-md)' }}>
-                لا توجد أسئلة مضافة في هذا الاختبار بعد.
-              </div>
+            {previewLesson.mediaType === 'audio' || (previewLesson.audioUrl || previewLesson.driveAudioUrl) ? (
+              <AudioLessonPlayer
+                title={previewLesson.title}
+                courseTitle={currentCourse?.title}
+                audioUrl={previewLesson.audioUrl}
+                driveAudioUrl={previewLesson.driveAudioUrl}
+                durationMinutes={previewLesson.durationMinutes}
+              />
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                {examSummaryModal.questions.map((q, qIdx) => (
-                  <div key={q.id || qIdx} style={{ padding: '0.85rem', background: 'var(--bg-main)', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <strong style={{ fontSize: '0.92rem' }}>{qIdx + 1}. {q.text}</strong>
-                      <span className="badge badge-primary" style={{ fontSize: '0.72rem' }}>{q.points} درجات</span>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.4rem' }}>
-                      {(q.options || []).map((opt, optIdx) => {
-                        const isCorrect = q.correctIndex === optIdx;
-                        const label = ['أ', 'ب', 'ج', 'د'][optIdx] || String(optIdx + 1);
-                        return (
-                          <div
-                            key={optIdx}
-                            style={{
-                              padding: '0.45rem 0.65rem',
-                              borderRadius: 'var(--radius-sm)',
-                              fontSize: '0.82rem',
-                              border: isCorrect ? '1.5px solid #10b981' : '1px solid var(--border-color)',
-                              background: isCorrect ? 'rgba(16, 185, 129, 0.12)' : 'var(--bg-card)',
-                              color: isCorrect ? '#047857' : 'var(--text-main)',
-                              fontWeight: isCorrect ? 700 : 400,
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <span>{label}) {opt}</span>
-                            {isCorrect && <span>✓ الإجابة الصحيحة</span>}
-                          </div>
-                        );
-                      })}
-                    </div>
+              <div style={{
+                width: '100%',
+                aspectRatio: '16/9',
+                background: '#050a18',
+                borderRadius: 'var(--radius-md)',
+                overflow: 'hidden',
+                marginBottom: '1rem',
+              }}>
+                {previewLesson.youtubeId ? (
+                  <iframe
+                    src={`https://www.youtube-nocookie.com/embed/${extractYoutubeId(previewLesson.youtubeId)}?rel=0&modestbranding=1`}
+                    title={previewLesson.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    style={{ width: '100%', height: '100%', border: 'none' }}
+                  />
+                ) : (
+                  <div style={{ padding: '2rem', textAlign: 'center', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                    <PlayCircle size={48} color="#3b82f6" style={{ margin: '0 auto 0.5rem' }} />
+                    <p>لا يوجد فيديو مرتبط بهذا الدرس</p>
                   </div>
-                ))}
+                )}
+              </div>
+            )}
+
+            {previewLesson.drivePdfUrl && (
+              <div style={{ marginTop: '0.75rem', padding: '0.75rem 1rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>الملفات والسلايدات المرفقة:</span>
+                <a
+                  href={sanitizeUrl(previewLesson.drivePdfUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-outline"
+                  style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+                >
+                  <ExternalLink size={13} />
+                  <span>فتح السلايدات في نافذة مستقلة</span>
+                </a>
               </div>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
-              <button type="button" onClick={() => setExamSummaryModal(null)} className="btn btn-primary">إغلاق المعاينة</button>
+              <button
+                type="button"
+                onClick={() => setPreviewLesson(null)}
+                className="btn btn-primary"
+                style={{ padding: '0.45rem 1.25rem' }}
+              >
+                إغلاق المعاينة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة استعراض وتفاصيل الاختبار الأكاديمي (بعد الحفظ أو عند المعاينة) */}
+      {examSummaryModal && (
+        <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) setExamSummaryModal(null); }}>
+          <div className="modal-content" style={{ maxWidth: 'min(750px, 95vw)', maxHeight: '90dvh', overflowY: 'auto' }}>
+            <button
+              onClick={() => setExamSummaryModal(null)}
+              className="btn btn-ghost"
+              style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
+            >
+              ✕
+            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.75rem', flexWrap: 'wrap' }}>
+              <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: 'rgba(16, 185, 129, 0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <CheckCircle2 size={22} color="var(--accent-emerald)" />
+              </div>
+              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0, wordBreak: 'break-word' }}>
+                  معاينة وتفاصيل الاختبار: {examSummaryModal.title}
+                </h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  كورس {currentCourse?.code} • {examSummaryModal.examType === 'quiz' ? 'كويز سريع' : examSummaryModal.examType === 'theory' ? 'نظري Mid-Term' : 'امتحان شامل'}
+                </span>
+              </div>
+            </div>
+
+            {/* بطاقة معلومات الاختبار */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(140px, 100%), 1fr))', gap: '0.75rem', padding: '1rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem', border: '1px solid var(--border-color)' }}>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>مدة الاختبار:</span>
+                <strong style={{ fontSize: '1.05rem', color: 'var(--text-main)' }}>{examSummaryModal.durationMinutes} دقيقة</strong>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>الدرجة الكلية:</span>
+                <strong style={{ fontSize: '1.05rem', color: 'var(--accent-gold)' }}>{examSummaryModal.maxScore} نقطة</strong>
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'block' }}>عدد الأسئلة:</span>
+                <strong style={{ fontSize: '1.05rem', color: 'var(--primary-600)' }}>{examSummaryModal.questions?.length || 0} أسئلة</strong>
+              </div>
+            </div>
+
+            {/* تفاصيل الأسئلة والخيارات والإجابة الصحيحة */}
+            <div>
+              <h4 style={{ fontSize: '1rem', fontWeight: 800, marginBottom: '0.75rem', color: 'var(--text-main)' }}>
+                قائمة الأسئلة والخيارات المحددة:
+              </h4>
+
+              {(!examSummaryModal.questions || examSummaryModal.questions.length === 0) ? (
+                <div style={{ padding: '1.5rem', textAlign: 'center', background: 'var(--bg-main)', borderRadius: 'var(--radius-sm)', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                  لم يتم إضافة أسئلة لهذا الاختبار بعد.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                  {examSummaryModal.questions.map((q, qIdx) => {
+                    const letters = ['A', 'B', 'C', 'D'];
+                    return (
+                      <div
+                        key={q.id || qIdx}
+                        style={{
+                          padding: '0.85rem 1rem',
+                          background: 'var(--bg-card)',
+                          borderRadius: 'var(--radius-md)',
+                          border: '1px solid var(--border-color)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>
+                          <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>
+                            السؤال {qIdx + 1}: {q.text}
+                          </strong>
+                          <span className="badge badge-primary" style={{ fontSize: '0.75rem' }}>
+                            {q.points} نقاط
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.5rem' }}>
+                          {(q.options || []).map((opt, optIdx) => {
+                            const isCorrect = optIdx === q.correctIndex;
+                            return (
+                              <div
+                                key={optIdx}
+                                style={{
+                                  padding: '0.55rem 0.75rem',
+                                  borderRadius: 'var(--radius-sm)',
+                                  fontSize: '0.82rem',
+                                  border: isCorrect ? '2px solid var(--accent-emerald)' : '1px solid var(--border-color)',
+                                  background: isCorrect ? 'rgba(16, 185, 129, 0.1)' : 'var(--bg-subtle)',
+                                  color: isCorrect ? 'var(--text-main)' : 'var(--text-muted)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  flexWrap: 'wrap',
+                                  gap: '0.35rem',
+                                }}
+                              >
+                                <span>
+                                  <strong>({letters[optIdx] || optIdx + 1})</strong> {opt}
+                                </span>
+                                {isCorrect && (
+                                  <span style={{ fontSize: '0.72rem', color: 'var(--accent-emerald)', fontWeight: 800 }}>
+                                    ✓ الإجابة الصحيحة
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                onClick={() => setExamSummaryModal(null)}
+                className="btn btn-primary"
+                style={{ padding: '0.5rem 1.4rem' }}
+              >
+                إغلاق
+              </button>
             </div>
           </div>
         </div>
