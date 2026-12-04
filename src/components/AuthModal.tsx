@@ -6,6 +6,7 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   sendPasswordResetEmail,
   sendEmailVerification,
 } from 'firebase/auth';
@@ -233,7 +234,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
     setLoading(true);
 
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      let result;
+      try {
+        result = await signInWithPopup(auth, googleProvider);
+      } catch (popupErr: any) {
+        const popupCode = popupErr?.code || '';
+        // في حال تعذر تحميل apis.google.com أو حُجبت النافذة المنبثقة (خاصة على الجوال)، نتحول تلقائياً إلى Redirect
+        if (popupCode === 'auth/internal-error' || popupCode === 'auth/popup-blocked') {
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        }
+        throw popupErr;
+      }
       const user = result.user;
       const uid = user.uid;
 
@@ -290,6 +302,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
         setError('تم حجب النافذة المنبثقة بواسطة المتصفح. يرجى السماح بالنوافذ المنبثقة (Popups) وإعادة المحاولة.');
       } else if (code === 'auth/operation-not-allowed') {
         setError('موفر تسجيل الدخول عبر Google غير مفعّل في Firebase Authentication Console.');
+      } else if (code === 'auth/internal-error') {
+        setError('تعذر الاتصال بخدمة تسجيل الدخول عبر Google (انتهت مهلة الشبكة). يرجى المحاولة مجدداً أو تسجيل الدخول بالبريد الإلكتروني وكلمة المرور.');
       } else {
         setError(err?.message || 'تعذر تسجيل الدخول عبر Google. حاول مرة أخرى.');
       }

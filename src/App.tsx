@@ -16,7 +16,7 @@ import { Course, ResearchPaper, UserRole } from './types';
 import { INITIAL_COURSES, INITIAL_RESEARCHES, INITIAL_CURRICULA, MockCourseCurriculum, MockPendingEnrollment, MockCertificateRequest } from './data/mockData';
 import { CheckCircle2, ArrowRight, FileQuestion, Loader2 } from 'lucide-react';
 import { auth, db } from './services/firebaseConfig';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
 import { doc, getDoc, collection, query, where, updateDoc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
 
 // التحميل الكسول للصفحات الفرعية وبوابة التعليم لتقليص الحزمة الابتدائية (Code Splitting)
@@ -98,6 +98,30 @@ export const App: React.FC = () => {
 
   // الاستماع المستمر لحالة مصادقة Firebase واستعادة الجلسة عند تحديث الصفحة (F5)
   useEffect(() => {
+    // معالجة نتيجة تسجيل الدخول عبر Google Redirect (البديل التلقائي على الجوال/الشبكات المقيدة)
+    getRedirectResult(auth)
+      .then(async (result) => {
+        if (!result?.user) return;
+        const user = result.user;
+        try {
+          const userDocRef = doc(db, 'users', user.uid);
+          const userDoc = await getDoc(userDocRef);
+          if (!userDoc.exists()) {
+            await setDoc(userDocRef, {
+              uid: user.uid,
+              email: user.email || '',
+              displayName: user.displayName || user.email || 'طالب أسيرا',
+              role: 'student',
+              accountStatus: 'active',
+              createdAt: new Date().toISOString(),
+            });
+          }
+        } catch (err) {
+          console.info('[Auth] Could not sync redirect user doc:', err);
+        }
+      })
+      .catch(() => {});
+
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
         let role: UserRole = 'student';
