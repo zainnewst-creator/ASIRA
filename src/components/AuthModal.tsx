@@ -235,6 +235,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
 
     try {
       let result;
+      // فحص سريع (3 ثوانٍ) لإمكانية الوصول إلى apis.google.com لتجنب انتظار 21 ثانية على الشبكات المقيدة
+      const canUsePopup = await (async () => {
+        try {
+          const controller = new AbortController();
+          const timer = window.setTimeout(() => controller.abort(), 3000);
+          await fetch('https://apis.google.com/js/api.js', {
+            mode: 'no-cors',
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+          window.clearTimeout(timer);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+
+      if (!canUsePopup) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+
       try {
         result = await signInWithPopup(auth, googleProvider);
       } catch (popupErr: any) {
