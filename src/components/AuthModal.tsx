@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { BookOpen, ShieldCheck, AlertTriangle, Loader2, CheckCircle2, KeyRound } from 'lucide-react';
 import { UserRole } from '../types';
 import { auth, db, googleProvider } from '../services/firebaseConfig';
@@ -7,8 +7,11 @@ import {
   createUserWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
+  signInWithCredential,
+  GoogleAuthProvider,
   sendPasswordResetEmail,
   sendEmailVerification,
+  User,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { useToast } from '../contexts/ToastContext';
@@ -28,6 +31,87 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
+
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
+
+  const loadGoogleIdentityScript = (): Promise<void> => {
+    if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+    if ((window as any).google?.accounts?.oauth2) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[src="https://accounts.google.com/gsi/client"]') as HTMLScriptElement | null;
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('Failed to load GIS')), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      const timer = window.setTimeout(() => reject(new Error('GIS timeout')), 8000);
+      script.onload = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+      script.onerror = () => {
+        window.clearTimeout(timer);
+        reject(new Error('Failed to load GIS'));
+      };
+      document.head.appendChild(script);
+    });
+  };
+
+  useEffect(() => {
+    if (isOpen && googleClientId) {
+      loadGoogleIdentityScript().catch(() => {});
+    }
+  }, [isOpen, googleClientId]);
+
+  const syncGoogleFirebaseUser = async (user: User) => {
+    const uid = user.uid;
+    let role: UserRole = 'student';
+    let displayName = user.displayName || user.email || 'طالب أسيرا';
+
+    try {
+      const userDoc = await getDoc(doc(db, 'users', uid));
+      if (userDoc.exists()) {
+        const data = userDoc.data();
+        role = (data.role as UserRole) || 'student';
+        displayName = data.displayName || displayName;
+      } else {
+        await setDoc(doc(db, 'users', uid), {
+          uid,
+          email: user.email || '',
+          displayName,
+          role: 'student',
+          accountStatus: 'active',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch (docErr) {
+      console.info('[Auth] Could not sync user doc on Google sign-in:', docErr);
+    }
+
+    try {
+      const raw = localStorage.getItem('asira_users');
+      const list: any[] = raw ? JSON.parse(raw) : [];
+      const targetEmail = user.email || '';
+      const idx = list.findIndex((u) => u.uid === uid || (u.email && targetEmail && u.email.toLowerCase() === targetEmail.toLowerCase()));
+      const userObj = { uid, name: displayName, email: targetEmail, university: 'مسجل عبر Google', role, status: 'active' as const };
+      if (idx >= 0) list[idx] = { ...list[idx], ...userObj };
+      else list.push(userObj);
+      localStorage.setItem('asira_users', JSON.stringify(list));
+    } catch {}
+
+    onLogin({
+      uid,
+      name: displayName,
+      role,
+      email: user.email || '',
+    });
+    resetForm();
+    onClose();
+  };
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -234,12 +318,58 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
     setLoading(true);
 
     try {
+      // المسار الأول (الأسرع والأكثر موثوقية): Google Identity Services (بدون apis.google.com)
+      if (googleClientId) {
+        try {
+          if (!(window as any).google?.accounts?.oauth2) {
+            await loadGoogleIdentityScript();
+          }
+          const oauth2 = (window as any).google?.accounts?.oauth2;
+          if (oauth2) {
+            const accessToken = await new Promise<string>((resolve, reject) => {
+              const client = oauth2.initTokenClient({
+                client_id: googleClientId,
+                scope: 'openid email profile',
+                callback: (resp: any) => {
+                  if (resp?.error) {
+                    reject({ code: resp.error === 'access_denied' ? 'auth/popup-closed-by-user' : 'auth/internal-error', message: resp.error_description || resp.error });
+                  } else if (resp?.access_token) {
+                    resolve(resp.access_token);
+                  } else {
+                    reject({ code: 'auth/internal-error' });
+                  }
+                },
+                error_callback: (err: any) => {
+                  if (err?.type === 'popup_closed') {
+                    reject({ code: 'auth/popup-closed-by-user' });
+                  } else if (err?.type === 'popup_failed_to_open') {
+                    reject({ code: 'auth/popup-blocked' });
+                  } else {
+                    reject({ code: 'auth/internal-error' });
+                  }
+                },
+              });
+              client.requestAccessToken({ prompt: 'select_account' });
+            });
+            const credential = GoogleAuthProvider.credential(null, accessToken);
+            const result = await signInWithCredential(auth, credential);
+            await syncGoogleFirebaseUser(result.user);
+            return;
+          }
+        } catch (gisErr: any) {
+          if (gisErr?.code === 'auth/popup-closed-by-user' || gisErr?.code === 'auth/popup-blocked') {
+            throw gisErr;
+          }
+          // في حال تعذر GIS نتابع للمسار الاحتياطي لـ Firebase
+        }
+      }
+
       let result;
-      // فحص سريع (3 ثوانٍ) لإمكانية الوصول إلى apis.google.com لتجنب انتظار 21 ثانية على الشبكات المقيدة
+      // فحص سريع (1.5 ثانية) لإمكانية الوصول إلى apis.google.com لتجنب انتظار 21 ثانية على الشبكات المقيدة
       const canUsePopup = await (async () => {
         try {
           const controller = new AbortController();
-          const timer = window.setTimeout(() => controller.abort(), 3000);
+          const timer = window.setTimeout(() => controller.abort(), 1500);
           await fetch('https://apis.google.com/js/api.js', {
             mode: 'no-cors',
             cache: 'no-store',
@@ -261,59 +391,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
         result = await signInWithPopup(auth, googleProvider);
       } catch (popupErr: any) {
         const popupCode = popupErr?.code || '';
-        // في حال تعذر تحميل apis.google.com أو حُجبت النافذة المنبثقة (خاصة على الجوال)، نتحول تلقائياً إلى Redirect
+        // في حال تعذر تحميل apis.google.com أو حُجبت النافذة المنبثقة، نتحول تلقائياً إلى Redirect
         if (popupCode === 'auth/internal-error' || popupCode === 'auth/popup-blocked') {
           await signInWithRedirect(auth, googleProvider);
           return;
         }
         throw popupErr;
       }
-      const user = result.user;
-      const uid = user.uid;
 
-      let role: UserRole = 'student';
-      let displayName = user.displayName || user.email || 'طالب أسيرا';
-
-      try {
-        const userDoc = await getDoc(doc(db, 'users', uid));
-        if (userDoc.exists()) {
-          const data = userDoc.data();
-          role = (data.role as UserRole) || 'student';
-          displayName = data.displayName || displayName;
-        } else {
-          await setDoc(doc(db, 'users', uid), {
-            uid,
-            email: user.email || '',
-            displayName,
-            role: 'student',
-            accountStatus: 'active',
-            createdAt: new Date().toISOString(),
-          });
-        }
-      } catch (docErr) {
-        console.info('[Auth] Could not sync user doc on Google sign-in:', docErr);
-      }
-
-      // مزامنة مستخدم Google إلى قائمة المستخدمين في المتصفح
-      try {
-        const raw = localStorage.getItem('asira_users');
-        const list: any[] = raw ? JSON.parse(raw) : [];
-        const targetEmail = user.email || '';
-        const idx = list.findIndex((u) => u.uid === uid || (u.email && targetEmail && u.email.toLowerCase() === targetEmail.toLowerCase()));
-        const userObj = { uid, name: displayName, email: targetEmail, university: 'مسجل عبر Google', role, status: 'active' as const };
-        if (idx >= 0) list[idx] = { ...list[idx], ...userObj };
-        else list.push(userObj);
-        localStorage.setItem('asira_users', JSON.stringify(list));
-      } catch {}
-
-      onLogin({
-        uid,
-        name: displayName,
-        role,
-        email: user.email || '',
-      });
-      resetForm();
-      onClose();
+      await syncGoogleFirebaseUser(result.user);
     } catch (err: any) {
       const code = err?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {

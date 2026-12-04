@@ -120,7 +120,9 @@ export const App: React.FC = () => {
           console.info('[Auth] Could not sync redirect user doc:', err);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('[Auth] Redirect sign-in completion failed:', err?.code || err?.message || err);
+      });
 
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
