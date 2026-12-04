@@ -37,7 +37,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="container nav-container">
         {/* الشعار المؤطر لمنتدى أسيرا */}
         <a
-          href="#home"
+          href="/"
           onClick={(e) => { e.preventDefault(); handleNavClick('home'); }}
           className="brand-logo-badge"
           id="nav-brand-logo"
@@ -56,7 +56,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <ul className="nav-links">
             <li>
               <a
-                href="#home"
+                href="/"
                 className={`nav-link ${currentTab === 'home' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('home'); }}
                 id="nav-link-home"
@@ -66,7 +66,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </li>
             <li>
               <a
-                href="#courses"
+                href="/courses"
                 className={`nav-link ${currentTab === 'courses' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('courses'); }}
                 id="nav-link-courses"
@@ -76,7 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </li>
             <li>
               <a
-                href="#research"
+                href="/research"
                 className={`nav-link ${currentTab === 'research' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('research'); }}
                 id="nav-link-research"
@@ -86,7 +86,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </li>
             <li>
               <a
-                href="#about"
+                href="/about"
                 className={`nav-link ${currentTab === 'about' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('about'); }}
                 id="nav-link-about"
@@ -96,7 +96,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </li>
             <li>
               <a
-                href="#testimonials"
+                href="/testimonials"
                 className={`nav-link ${currentTab === 'testimonials' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('testimonials'); }}
                 id="nav-link-testimonials"
@@ -106,7 +106,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </li>
             <li>
               <a
-                href="#contact"
+                href="/contact"
                 className={`nav-link ${currentTab === 'contact' ? 'active' : ''}`}
                 onClick={(e) => { e.preventDefault(); handleNavClick('contact'); }}
                 id="nav-link-contact"
@@ -140,6 +140,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="btn btn-ghost"
             style={{ padding: '0.45rem', borderRadius: 'var(--radius-full)' }}
             title={isDark ? "تفعيل الوضع النهاري" : "تفعيل الوضع الليلي"}
+            aria-label={isDark ? "تفعيل الوضع النهاري" : "تفعيل الوضع الليلي"}
             id="theme-toggle-btn"
           >
             {isDark ? <Sun size={19} color="#f59e0b" /> : <Moon size={19} color="#475569" />}
@@ -163,6 +164,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="btn btn-ghost"
                     id="navbar-profile-btn"
                     title="الملف الشخصي الأكاديمي"
+                    aria-label="الملف الشخصي الأكاديمي"
                     style={{ padding: '0.45rem', borderRadius: 'var(--radius-full)' }}
                   >
                     <Settings size={18} />
@@ -174,6 +176,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     className="btn btn-ghost"
                     id="navbar-logout-btn"
                     title="تسجيل الخروج من المنصة"
+                    aria-label="تسجيل الخروج من المنصة"
                     style={{
                       padding: '0.45rem',
                       borderRadius: 'var(--radius-full)',
@@ -204,6 +207,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="btn btn-ghost mobile-hamburger-btn"
             style={{ padding: '0.45rem', borderRadius: 'var(--radius-sm)' }}
             aria-label="تبديل القائمة الرئيسية"
+            aria-expanded={isMobileMenuOpen}
             id="mobile-menu-toggle-btn"
           >
             {isMobileMenuOpen ? <X size={22} color="var(--primary-600)" /> : <Menu size={22} />}

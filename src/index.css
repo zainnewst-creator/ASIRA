@@ -376,6 +376,7 @@ select option {
 .gradient-text {
   background: linear-gradient(135deg, var(--primary-700), var(--primary-500), var(--accent-emerald));
   -webkit-background-clip: text;
+  background-clip: text;
   -webkit-text-fill-color: transparent;
 }
 
@@ -927,13 +928,30 @@ select option {
   max-width: min(540px, 95vw);
 }
 
+/* شريط رأس المنصة التعليمية الثابت أعلى الصفحة */
+.lms-sticky-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  border-top: 3px solid var(--primary-600);
+  border-bottom: 1px solid var(--border-color);
+  padding: 0.75rem 0;
+  box-shadow: var(--shadow-sm);
+  transition: all var(--transition-fast);
+}
+[data-theme='dark'] .lms-sticky-topbar {
+  background: rgba(19, 28, 49, 0.94);
+}
+
 /* رأس لوحة التحكم متجاوب */
 .lms-dashboard-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.85rem;
 }
 
 .lms-dashboard-header-actions {
@@ -975,7 +993,8 @@ select option {
   .footer {
     padding-bottom: calc(2rem + env(safe-area-inset-bottom));
   }
-  .navbar {
+  .navbar,
+  .lms-sticky-topbar {
     padding-top: env(safe-area-inset-top);
   }
   .modal-overlay {
@@ -1005,7 +1024,7 @@ select option {
     position: static;
     background: transparent;
   }
-  .navbar, .footer, .btn, header, nav {
+  .navbar, .lms-sticky-topbar, .footer, .btn, header, nav {
     display: none !important;
   }
 }
@@ -1019,7 +1038,19 @@ select option {
   }
 }
 
-.spin {
+.spin,
+.animate-spin {
   animation: spin 1s linear infinite;
+}
+
+@keyframes toastSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 

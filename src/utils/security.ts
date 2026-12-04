@@ -62,6 +62,22 @@ export const sanitizeExamForStudent = <T extends { questions?: Array<any> }>(exa
 };
 
 /**
+ * تجريد كامل المنهج الدراسي من مفاتيح إجابات الاختبارات قبل حفظه أو تمريره للطالب
+ */
+export const sanitizeCurriculumForStudent = <T extends { modules?: Array<{ exams?: Array<{ questions?: Array<any> }> }> }>(
+  curriculum: T
+): T => {
+  if (!curriculum || !curriculum.modules) return curriculum;
+  return {
+    ...curriculum,
+    modules: curriculum.modules.map((mod) => ({
+      ...mod,
+      exams: mod.exams ? mod.exams.map((ex) => sanitizeExamForStudent(ex)) : mod.exams,
+    })),
+  };
+};
+
+/**
  * استخراج معرف فيديو YouTube بأمان من الروابط المختلفة أو من المعرف المباشر
  */
 export const extractYoutubeId = (urlOrId?: string | null): string => {

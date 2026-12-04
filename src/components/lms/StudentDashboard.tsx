@@ -19,7 +19,8 @@ import {
   PlayCircle,
   Edit3,
   Lock,
-  Headphones
+  Headphones,
+  Loader2
 } from 'lucide-react';
 import { 
   MockStudentSubmission, 
@@ -28,11 +29,11 @@ import {
   MockCertificateRequest,
   MockPendingEnrollment,
   INITIAL_CURRICULUM,
-  INITIAL_COURSES
 } from '../../data/mockData';
 import { Course } from '../../types';
 import { AcademicCertificateModal } from './AcademicCertificateModal';
 import { AudioLessonPlayer } from './AudioLessonPlayer';
+import { useToast } from '../../contexts/ToastContext';
 import { sanitizeUrl, sanitizeExamForStudent, isTrustedStorageUrl, extractYoutubeId } from '../../utils/security';
 import {
   saveExamAttempt,
@@ -41,7 +42,6 @@ import {
   loadCompletedLessons,
   saveSubmission,
   loadSubmissions,
-  ExamAttemptData,
 } from '../../services/studentDataService';
 
 export interface StudentDashboardProps {
@@ -51,6 +51,7 @@ export interface StudentDashboardProps {
   onSelectCourseId?: (courseId: string) => void;
   studentName?: string;
   studentUid?: string;
+  isDataLoading?: boolean;
   submissions?: MockStudentSubmission[];
   onSubmitAssignment?: (submission: MockStudentSubmission) => void;
   examAttempts?: MockExamAttemptForInstructor[];
@@ -70,10 +71,11 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onSelectCourseId,
   studentName = 'طالب أسيرا',
   studentUid = '',
+  isDataLoading = false,
   submissions: propSubmissions,
   onSubmitAssignment,
   examAttempts: propExamAttempts,
-  onSubmitExamAttempt: _onSubmitExamAttempt,
+  onSubmitExamAttempt,
   curriculum: propCurriculum,
   practicalGrades: propPracticalGrades,
   certRequests: propCertRequests,
@@ -81,8 +83,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onNavigateTab,
   onLogAudit,
 }) => {
+  const { showSuccess, showError, showWarning } = useToast();
   const [activeTab, setActiveTab] = useState<'learn' | 'assignments' | 'exam' | 'transcript'>('learn');
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(propActiveCourseId || null);
+  const [isCourseSyncing, setIsCourseSyncing] = useState<boolean>(false);
 
   // طلبات الشهادات الأكاديمية
   const [localCertRequests, setLocalCertRequests] = useState<MockCertificateRequest[]>(propCertRequests || []);
@@ -92,10 +96,26 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // الكورس الحالي المختار
   const currentCourse = selectedCourseId ? (courses.find((c) => c.id === selectedCourseId) || courses[0]) : null;
 
-  // استخدام البيانات الممررة أو الافتراضية
+  // دمج التسليمات ومحاولات الاختبار القادمة من Props مع المحملة مباشرة من Firebase
   const [localSubmissions, setLocalSubmissions] = useState<MockStudentSubmission[]>(propSubmissions || []);
-  const submissions = propSubmissions || localSubmissions;
-  const examAttempts = propExamAttempts || [];
+  const submissions = useMemo(() => {
+    const map = new Map<string, MockStudentSubmission>();
+    localSubmissions.forEach((s) => map.set(`${s.studentUid}_${s.assignmentTitle}`, s));
+    (propSubmissions || []).forEach((s) => map.set(`${s.studentUid}_${s.assignmentTitle}`, s));
+    return Array.from(map.values());
+  }, [propSubmissions, localSubmissions]);
+
+  const [loadedFbExamAttempts, setLoadedFbExamAttempts] = useState<Array<MockExamAttemptForInstructor & { attemptTimestamps?: number[]; rawAnswers?: Record<string, string> }>>([]);
+  const examAttempts = useMemo(() => {
+    const map = new Map<string, MockExamAttemptForInstructor & { attemptTimestamps?: number[]; rawAnswers?: Record<string, string> }>();
+    loadedFbExamAttempts.forEach((a) => map.set(`${a.studentUid}_${a.examId || a.examTitle}`, a));
+    (propExamAttempts || []).forEach((a) => {
+      const key = `${a.studentUid}_${a.examId || a.examTitle}`;
+      const existing = map.get(key);
+      map.set(key, existing ? { ...existing, ...a } : a);
+    });
+    return Array.from(map.values());
+  }, [propExamAttempts, loadedFbExamAttempts]);
   const rawCurriculum = propCurriculum || INITIAL_CURRICULUM;
   const curriculum = React.useMemo(() => {
     return {
@@ -138,12 +158,13 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       (a) =>
         a.studentUid === studentUid &&
         currentExam &&
-        (a.examTitle === currentExam.title ||
+        (a.examId === currentExam.id ||
+          a.examTitle === currentExam.title ||
           a.examTitle === currentExam.id ||
           a.examTitle.includes(currentExam.title))
     ) || (!currentExam ? examAttempts.find((a) => a.studentUid === studentUid) : undefined);
 
-  // سجل محاولات الاختبار وحد المحاولات وفترة الانتظار (E7)
+  // سجل محاولات الاختبار وحد المحاولات وفترة الانتظار (محفوظ في Firebase + كاش محلي)
   const EXAM_COOLDOWN_MS = 5 * 60 * 1000; // 5 دقائق انتظار بين المحاولات
   const maxExamAttempts = (currentExam as any)?.maxAttempts || 2;
   const attemptHistoryKey = `asira_exam_history_${studentUid}_${selectedCourseId || 'none'}_${currentExam?.id || 'default'}`;
@@ -151,6 +172,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [cooldownSeconds, setCooldownSeconds] = useState<number>(0);
 
   useEffect(() => {
+    const cloudTimestamps = (studentExamAttempt as any)?.attemptTimestamps;
+    if (Array.isArray(cloudTimestamps) && cloudTimestamps.length > 0) {
+      setExamAttemptTimestamps(cloudTimestamps);
+      try {
+        localStorage.setItem(attemptHistoryKey, JSON.stringify(cloudTimestamps));
+      } catch {}
+      return;
+    }
     try {
       const saved = localStorage.getItem(attemptHistoryKey);
       if (saved) {
@@ -181,46 +210,10 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     return () => clearInterval(interval);
   }, [examAttemptTimestamps]);
 
-  // حالة مشغل الدروس ومتابعة المحاضرات المكتملة
+  // حالة مشغل الدروس ومتابعة المحاضرات المكتملة (المصدر المعتمد: Firebase)
   const [currentModuleIndex, setCurrentModuleIndex] = useState(0);
   const [currentLessonIndex, setCurrentLessonIndex] = useState(0);
-  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>(() => {
-    try {
-      if (selectedCourseId && studentUid) {
-        const saved = localStorage.getItem(`asira_completed_lessons_${studentUid}_${selectedCourseId}`);
-        return saved ? JSON.parse(saved) : [];
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
-
-  // مزامنة الدروس المكتملة عند تبديل الكورس أو عند تحديد درس جديد كمكتمل
-  React.useEffect(() => {
-    if (selectedCourseId && studentUid) {
-      try {
-        const saved = localStorage.getItem(`asira_completed_lessons_${studentUid}_${selectedCourseId}`);
-        if (saved) {
-          setCompletedLessonIds(JSON.parse(saved));
-        } else {
-          setCompletedLessonIds([]);
-        }
-      } catch {
-        setCompletedLessonIds([]);
-      }
-    }
-  }, [selectedCourseId, studentUid]);
-
-  React.useEffect(() => {
-    if (selectedCourseId && studentUid) {
-      try {
-        localStorage.setItem(`asira_completed_lessons_${studentUid}_${selectedCourseId}`, JSON.stringify(completedLessonIds));
-      } catch {
-        // ignore
-      }
-    }
-  }, [completedLessonIds, selectedCourseId, studentUid]);
+  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>([]);
 
   // الأكورديون للوحدات الدراسية
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({
@@ -274,65 +267,86 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   const [examTimer, setExamTimer] = useState<number>((currentExam?.durationMinutes || 30) * 60);
   const [examCalculatedScore, setExamCalculatedScore] = useState<number>(studentExamAttempt?.calculatedScore || 0);
   const [examMaxScoreVal, setExamMaxScoreVal] = useState<number>(30);
-  // تتبع ما إذا تم تحميل بيانات الاختبار من Firebase
+  // تتبع ما إذا تم تحميل بيانات الطالب من Firebase كمصدر أساسي
   const [examDataLoaded, setExamDataLoaded] = useState<boolean>(false);
 
-  // تحميل بيانات الاختبار المحفوظة من Firebase/localStorage عند الدخول
+  // تحميل بيانات الاختبارات والتقدم والتسليمات من Firebase عند الدخول أو تبديل الكورس
   useEffect(() => {
     if (!studentUid || !selectedCourseId) return;
+    let cancelled = false;
+    setIsCourseSyncing(true);
     setExamDataLoaded(false);
-    loadExamAttempts(studentUid, selectedCourseId).then((attempts) => {
-      if (attempts.length > 0) {
-        const latest = attempts[attempts.length - 1];
-        if (latest.examSubmitted) {
-          setExamSubmitted(true);
-          setExamCalculatedScore(latest.calculatedScore);
-          setSelectedAnswers(latest.selectedAnswers || {});
-          // إضافة الاختبار لقائمة المكتملة لفتح الدروس التالية
-          if (latest.examId) {
-            setCompletedExamIds((prev) => Array.from(new Set([...prev, latest.examId])));
-          }
-        }
-      }
-      setExamDataLoaded(true);
-    }).catch(() => setExamDataLoaded(true));
-  }, [studentUid, selectedCourseId]);
 
-  // تحميل الدروس المكتملة من Firebase عند الدخول أو تبديل الكورس
-  useEffect(() => {
-    if (!studentUid || !selectedCourseId) return;
-    loadCompletedLessons(studentUid, selectedCourseId).then((lessons) => {
-      if (lessons.length > 0) {
+    Promise.all([
+      loadExamAttempts(studentUid, selectedCourseId),
+      loadCompletedLessons(studentUid, selectedCourseId),
+      loadSubmissions(studentUid, selectedCourseId),
+    ])
+      .then(([attempts, lessons, subs]) => {
+        if (cancelled) return;
+
+        // 1. الدروس المكتملة من Firebase (حتى لو فارغة)
         setCompletedLessonIds(lessons);
-      }
-    }).catch(() => {});
-  }, [studentUid, selectedCourseId]);
 
-  // تحميل التسليمات المحفوظة من Firebase عند الدخول
-  useEffect(() => {
-    if (!studentUid || !selectedCourseId) return;
-    loadSubmissions(studentUid, selectedCourseId).then((subs) => {
-      if (subs.length > 0 && onSubmitAssignment) {
-        subs.forEach((sub) => {
-          const mockSub: MockStudentSubmission = {
-            id: sub.assignmentId || `sub-${Date.now()}`,
-            studentUid: sub.studentUid,
-            studentName: studentName,
-            university: 'باحث أكاديمي',
-            assignmentTitle: sub.assignmentTitle,
-            version: sub.version,
-            driveFileUrl: sub.driveFileUrl,
-            submittedAt: sub.submittedAt,
-            status: sub.status as 'submitted' | 'graded' | 'revision_required',
-            grade: sub.grade ?? undefined,
-            maxScore: sub.maxScore,
-            instructorFeedback: sub.instructorFeedback || undefined,
-            revisionNotes: sub.revisionNotes || undefined,
-          };
-          onSubmitAssignment(mockSub);
-        });
-      }
-    }).catch(() => {});
+        // 2. محاولات الاختبارات المحفوظة من Firebase
+        const submittedIds = attempts
+          .filter((a) => a.examSubmitted && a.examId)
+          .map((a) => a.examId);
+        setCompletedExamIds(Array.from(new Set(submittedIds)));
+
+        const mappedAttempts = attempts.map((att) => ({
+          id: `exam-att-${att.studentUid}-${att.examId}`,
+          examId: att.examId,
+          studentUid: att.studentUid,
+          studentName: att.studentName || studentName,
+          university: att.studentUniversity || 'باحث أكاديمي',
+          examTitle: att.examTitle || att.examId,
+          submittedAt: att.submittedAt,
+          calculatedScore: att.calculatedScore || 0,
+          officialGrade: att.officialGrade,
+          maxScore: att.maxScore || 30,
+          status: att.status === 'approved' ? ('approved' as const) : ('pending_review' as const),
+          instructorRemarks: att.instructorRemarks,
+          attemptTimestamps: att.attemptTimestamps,
+          rawAnswers: att.selectedAnswers,
+          studentAnswers: att.studentAnswersDetail || [],
+        }));
+        setLoadedFbExamAttempts(mappedAttempts);
+
+        // 3. التسليمات المحفوظة من Firebase (دون إعادة كتابة للسحابة عند القراءة)
+        const mappedSubs: MockStudentSubmission[] = subs.map((sub) => ({
+          id: sub.assignmentId || `sub-${sub.studentUid}`,
+          studentUid: sub.studentUid,
+          studentName: sub.studentName || studentName,
+          university: sub.studentUniversity || 'باحث أكاديمي',
+          assignmentTitle: sub.assignmentTitle,
+          version: sub.version,
+          driveFileUrl: sub.driveFileUrl,
+          submittedAt: sub.submittedAt,
+          status: sub.status as 'submitted' | 'graded' | 'revision_required',
+          grade: sub.grade ?? undefined,
+          maxScore: sub.maxScore,
+          instructorFeedback: sub.instructorFeedback || undefined,
+          revisionNotes: sub.revisionNotes || undefined,
+        }));
+        setLocalSubmissions(mappedSubs);
+        setSubmittedAssignmentIds(subs.map((s) => s.assignmentId).filter(Boolean));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          showError('تعذر مزامنة بيانات المقرر من الخادم، يتم عرض البيانات المحفوظة مؤقتاً.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setExamDataLoaded(true);
+          setIsCourseSyncing(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [studentUid, selectedCourseId]);
 
   // إعادة ضبط حالة الاختبار والتكليف بدقة عند تبديل الطالب أو المقرر أو الاختبار المختار
@@ -342,6 +356,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       setExamSubmitted(true);
       setExamCalculatedScore(studentExamAttempt.officialGrade ?? studentExamAttempt.calculatedScore ?? 0);
       setExamMaxScoreVal(currentExam?.maxScore || studentExamAttempt.maxScore || 30);
+      if ((studentExamAttempt as any).rawAnswers) {
+        setSelectedAnswers((studentExamAttempt as any).rawAnswers);
+      }
     } else {
       setExamSubmitted(false);
       setExamCalculatedScore(0);
@@ -359,64 +376,88 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
   }, [studentSubmission, selectedCourseId, studentUid, currentAssignment?.id]);
 
-  // استخراج أسئلة الاختبار ديناميكياً من الاختبار المختار حالياً
+  // استخراج أسئلة الاختبار ديناميكياً من الاختبار المختار حالياً (منقّاة من مفاتيح الإجابة)
   const examQuestions = currentExam?.questions || [];
   const dynamicMaxScore = examQuestions.reduce((sum, q) => sum + q.points, 0) || currentExam?.maxScore || 30;
 
-  // تنفيذ تسليم الاختبار (موحد للتسليم اليدوي والتلقائي) + تسجيل وقت المحاولة
+  // تنفيذ تسليم الاختبار الآمن (إرسال الإجابات الخام فقط دون تصحيح أو وجود مفتاح حل في المتصفح - C-02)
   const submitExamCore = (isTimeout: boolean) => {
-    let score = 0;
-    if (examQuestions.length > 0) {
-      examQuestions.forEach((q) => {
-        if (selectedAnswers[q.id] === String(q.correctIndex)) {
-          score += q.points;
-        }
-      });
-    } else {
-      if (selectedAnswers.q1 === 'A') score += 10;
-      if (selectedAnswers.q2 === 'A') score += 10;
-      if (selectedAnswers.q3 === 'A') score += 10;
-    }
-
     const targetExam = currentExam || allExams[0];
+    const targetExamId = targetExam?.id || 'exam-1';
+    const targetExamTitle = targetExam?.title || 'الاختبار النظري';
+
     if (targetExam?.id) {
       setCompletedExamIds((prev) => Array.from(new Set([...prev, targetExam.id])));
     }
 
-    setExamCalculatedScore(score);
+    const nextTimestamps = [...examAttemptTimestamps, Date.now()];
+    setExamAttemptTimestamps(nextTimestamps);
+    try {
+      localStorage.setItem(attemptHistoryKey, JSON.stringify(nextTimestamps));
+    } catch {}
+
+    setExamCalculatedScore(0);
     setExamMaxScoreVal(dynamicMaxScore);
     setExamSubmitted(true);
 
-    // تسجيل الطابع الزمني للمحاولة في سجل المحاولات (تطبيق حد المحاولات وفترة الانتظار)
-    setExamAttemptTimestamps((prev) => {
-      const next = [...prev, Date.now()];
-      try {
-        localStorage.setItem(attemptHistoryKey, JSON.stringify(next));
-      } catch {}
-      return next;
-    });
+    const submittedAt = new Date().toISOString();
 
     if (isTimeout) {
-      alert('⏱️ انتهى وقت الاختبار المحدد تماماً! تم تسليم إجاباتك تلقائياً للحفاظ على نتيجتك وتم فتح المحاضرة التالية لك.');
+      showWarning('انتهى وقت الاختبار المحدد! تم تسليم إجاباتك تلقائياً وحفظها بأمان، وتم فتح المحاضرة التالية لك.');
     }
 
-    // حفظ في Firebase
+    // حفظ الإجابات الخام في Firebase (التصحيح والاعتماد الرسمي يتم من جانب المشرف)
     if (studentUid && selectedCourseId) {
       saveExamAttempt(studentUid, selectedCourseId, {
-        examId: targetExam?.id || 'exam-1',
-        examTitle: targetExam?.title || 'الاختبار النظري',
+        examId: targetExamId,
+        examTitle: targetExamTitle,
         studentName,
+        studentUniversity: pendingEnrollments.find((e) => e.studentUid === studentUid)?.university || 'باحث أكاديمي',
         selectedAnswers,
-        calculatedScore: score,
+        calculatedScore: 0,
+        maxScore: dynamicMaxScore,
+        status: 'pending_review',
         examSubmitted: true,
-        submittedAt: new Date().toISOString(),
-      }).catch(() => {});
+        submittedAt,
+        attemptTimestamps: nextTimestamps,
+      })
+        .then(() => {
+          if (!isTimeout) showSuccess('تم تسليم إجابات الاختبار وحفظها في حسابك السحابي بنجاح.');
+        })
+        .catch(() => {
+          showError('تعذر حفظ محاولة الاختبار في الخادم السحابي. تم الاحتفاظ بنسخة مؤقتة على جهازك.');
+        });
+    }
+
+    const attemptForState: MockExamAttemptForInstructor & { attemptTimestamps?: number[]; rawAnswers?: Record<string, string> } = {
+      id: `exam-att-${studentUid}-${targetExamId}`,
+      examId: targetExamId,
+      studentUid,
+      studentName,
+      university: pendingEnrollments.find((e) => e.studentUid === studentUid)?.university || 'باحث أكاديمي',
+      examTitle: targetExamTitle,
+      submittedAt,
+      calculatedScore: 0,
+      maxScore: dynamicMaxScore,
+      status: 'pending_review',
+      attemptTimestamps: nextTimestamps,
+      rawAnswers: selectedAnswers,
+      studentAnswers: [],
+    };
+
+    setLoadedFbExamAttempts((prev) => {
+      const filtered = prev.filter((a) => a.examId !== targetExamId);
+      return [attemptForState, ...filtered];
+    });
+
+    if (onSubmitExamAttempt) {
+      onSubmitExamAttempt(attemptForState);
     }
 
     if (onLogAudit) {
       onLogAudit(
         isTimeout ? 'تسليم اختبار تلقائي لانتهاء الوقت' : 'تسليم اختبار نظري',
-        `قام الطالب (${studentName}) بتسليم محاولة (${targetExam?.title || 'الاختبار النظري'}) وحصل مبدئياً على ${score}/${dynamicMaxScore}`
+        `قام الطالب (${studentName}) بتسليم إجابات (${targetExamTitle}) وبانتظار التصحيح والاعتماد الرسمي من المشرف`
       );
     }
   };
@@ -653,7 +694,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
     }
     // حفظ في Firebase + localStorage
     if (studentUid && selectedCourseId) {
-      saveCompletedLessons(studentUid, selectedCourseId, updatedLessons).catch(() => {});
+      saveCompletedLessons(studentUid, selectedCourseId, updatedLessons).catch(() =>
+        showError('تعذر مزامنة تقدم الدرس في الخادم السحابي.')
+      );
     }
   };
 
@@ -717,7 +760,9 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
         version: nextVersion,
         submittedAt: updatedSub.submittedAt,
         revisionNotes: studentNotesInput || '',
-      }).catch(() => {});
+      })
+        .then(() => showSuccess(`تم تسليم التكليف (النسخة v${nextVersion}) وحفظه في السحابة بنجاح.`))
+        .catch(() => showError('تعذر حفظ تسليم التكليف في الخادم السحابي.'));
     }
 
     if (onLogAudit) {
@@ -741,13 +786,16 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
 
   const examScore = useMemo(() => {
     const matching = examAttempts.filter(
-      (a) => a.studentUid === studentUid && (allExams.length === 0 || allExams.some((e) => a.examTitle === e.title || a.examTitle === e.id || a.examTitle.includes(e.title)))
+      (a) =>
+        a.studentUid === studentUid &&
+        a.status === 'approved' &&
+        (allExams.length === 0 || allExams.some((e) => a.examId === e.id || a.examTitle === e.title || a.examTitle === e.id || a.examTitle.includes(e.title)))
     );
     if (matching.length > 0) {
-      return matching.reduce((sum, a) => sum + (a.officialGrade !== undefined ? a.officialGrade : (a.calculatedScore || 0)), 0);
+      return matching.reduce((sum, a) => sum + (a.officialGrade ?? a.calculatedScore ?? 0), 0);
     }
-    return studentExamAttempt?.officialGrade !== undefined ? studentExamAttempt.officialGrade : (examSubmitted ? examCalculatedScore : 0);
-  }, [examAttempts, studentUid, allExams, studentExamAttempt, examSubmitted, examCalculatedScore]);
+    return studentExamAttempt?.status === 'approved' ? (studentExamAttempt.officialGrade ?? examCalculatedScore) : 0;
+  }, [examAttempts, studentUid, allExams, studentExamAttempt, examCalculatedScore]);
 
   const practicalScore = practicalGrades[studentUid]?.score || 0;
   const totalScore = assignmentScore + examScore + practicalScore;
@@ -758,6 +806,14 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   if (!selectedCourseId || !currentCourse) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        {isDataLoading && (
+          <div className="alert-box alert-box-info" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+            <Loader2 size={18} className="animate-spin" />
+            <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+              جاري مزامنة مقرراتك وطلباتك ودرجاتك من السحابة...
+            </span>
+          </div>
+        )}
         {/* الترويسة الأنيقة لشاشة دوراتي */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
@@ -934,6 +990,15 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   // ========================================================
   return (
     <div>
+      {(isDataLoading || isCourseSyncing) && (
+        <div className="alert-box alert-box-info" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1rem' }}>
+          <Loader2 size={18} className="animate-spin" />
+          <span style={{ fontWeight: 700, fontSize: '0.86rem' }}>
+            جاري استعادة تقدمك ودرجاتك ونتائج اختباراتك المحفوظة من الخادم السحابي...
+          </span>
+        </div>
+      )}
+
       {/* شريط رأس الكورس مع زر العودة الأنيق */}
       <div style={{
         background: 'var(--bg-card)',
@@ -1730,17 +1795,41 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                 </span>
               </div>
             ) : (
-              <span className="badge badge-emerald">تم اعتماد المحاولة</span>
+              <span className={`badge ${studentExamAttempt?.status === 'approved' ? 'badge-emerald' : 'badge-gold'}`}>
+                {studentExamAttempt?.status === 'approved' ? 'تم اعتماد الدرجة رسمياً' : 'تم التسليم — بانتظار المراجعة'}
+              </span>
             )}
           </div>
 
-          {examSubmitted ? (
+          {!examDataLoaded && isCourseSyncing ? (
+            <div style={{ padding: '2.5rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+              <Loader2 size={28} className="animate-spin" style={{ margin: '0 auto 0.75rem' }} />
+              <p style={{ margin: 0, fontWeight: 700 }}>جاري تحميل سجل محاولاتك ودرجاتك من الخادم...</p>
+            </div>
+          ) : examSubmitted ? (
             <div style={{ padding: '2rem', textAlign: 'center', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
               <CheckCircle2 size={52} color="#10b981" style={{ margin: '0 auto 0.75rem' }} />
-              <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.5rem', color: 'var(--text-main)' }}>تم رصد وتسليم محاولة الاختبار بنجاح</h3>
-              <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-                الدرجة الرسمية المحسوبة: <strong style={{ color: 'var(--accent-emerald)', fontSize: '1.2rem' }}>{examCalculatedScore} / {examMaxScoreVal} درجة</strong>
-              </p>
+              <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.5rem', color: 'var(--text-main)' }}>
+                {studentExamAttempt?.status === 'approved'
+                  ? 'تم اعتماد نتيجة الاختبار رسمياً'
+                  : 'تم استلام وحفظ محاولة الاختبار في السحابة بنجاح'}
+              </h3>
+              {studentExamAttempt?.status === 'approved' ? (
+                <>
+                  <p style={{ fontSize: '0.95rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                    الدرجة الرسمية المعتمدة: <strong style={{ color: 'var(--accent-emerald)', fontSize: '1.2rem' }}>{studentExamAttempt.officialGrade ?? examCalculatedScore} / {examMaxScoreVal} درجة</strong>
+                  </p>
+                  {studentExamAttempt.instructorRemarks && (
+                    <p style={{ fontSize: '0.86rem', color: 'var(--text-muted)', marginBottom: '0.75rem' }}>
+                      ملاحظات المشرف: <strong>{studentExamAttempt.instructorRemarks}</strong>
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p style={{ fontSize: '0.92rem', color: 'var(--text-muted)', marginBottom: '0.75rem', maxWidth: 'min(520px, 100%)', margin: '0 auto 0.75rem', lineHeight: 1.7 }}>
+                  تم حفظ إجاباتك بأمان دون إظهار مفتاح الحل. تخضع محاولتك الآن للتصحيح والمراجعة والاعتماد الرسمي من المشرف الأكاديمي، ولن يُطلب منك إعادة الاختبار عند تسجيل الدخول مرة أخرى.
+                </p>
+              )}
               <div className="alert-box alert-box-success" style={{ maxWidth: 'min(420px, 100%)', margin: '0 auto 1.25rem', fontSize: '0.85rem', fontWeight: 600 }}>
                 🎉 تم فتح المحاضرة والدرس التالي لك في الكورس فوراً!
               </div>
@@ -1923,7 +2012,7 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
                       ? allExams.reduce((sum, e) => sum + ((e.questions || []).reduce((qs, q) => qs + q.points, 0) || e.maxScore || 30), 0)
                       : (examMaxScoreVal || dynamicMaxScore)}
                   </td>
-                  <td style={{ padding: '0.75rem' }}>{(examSubmitted || examScore > 0) ? <span className="badge badge-emerald">معتمد</span> : <span className="badge badge-subtle">لم يُرصد</span>}</td>
+                  <td style={{ padding: '0.75rem' }}>{studentExamAttempt?.status === 'approved' ? <span className="badge badge-emerald">معتمد</span> : examSubmitted ? <span className="badge badge-gold">قيد المراجعة</span> : <span className="badge badge-subtle">لم يُرصد</span>}</td>
                 </tr>
                 <tr style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '0.75rem' }}>الامتحان العملي الحضوري</td>

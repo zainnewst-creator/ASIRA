@@ -7,8 +7,10 @@ import {
   createUserWithEmailAndPassword,
   signInWithPopup,
   sendPasswordResetEmail,
+  sendEmailVerification,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { useToast } from '../contexts/ToastContext';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -17,6 +19,7 @@ interface AuthModalProps {
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }) => {
+  const { showInfo, showSuccess } = useToast();
   const [isRegister, setIsRegister] = useState(false);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [resetSent, setResetSent] = useState(false);
@@ -102,6 +105,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onLogin }
 
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         const uid = cred.user.uid;
+
+        // إرسال رابط تأكيد البريد الإلكتروني تلقائياً (M-03)
+        sendEmailVerification(cred.user)
+          .then(() => {
+            showInfo('تم إنشاء حسابك وإرسال رابط تأكيد البريد الإلكتروني إلى بريدك.');
+          })
+          .catch(() => {
+            showSuccess('تم إنشاء حسابك بنجاح.');
+          });
 
         // تسجيل وثيقة المستخدم كطالب وفق القواعد الأمنية
         await setDoc(doc(db, 'users', uid), {

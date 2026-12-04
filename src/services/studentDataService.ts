@@ -8,8 +8,8 @@ import {
   doc,
   getDocs,
   getDoc,
+  onSnapshot,
   setDoc,
-  updateDoc,
   query,
   where,
 } from 'firebase/firestore';
@@ -19,6 +19,16 @@ import { db } from './firebaseConfig';
 // الأنواع (Interfaces)
 // ===================================================
 
+export interface ExamAttemptAnswerDetail {
+  qId: string;
+  questionText: string;
+  studentAnswer: string;
+  correctAnswer: string;
+  points: number;
+  maxPoints: number;
+  isCorrect: boolean;
+}
+
 export interface ExamAttemptData {
   examId: string;
   courseId: string;
@@ -26,10 +36,16 @@ export interface ExamAttemptData {
   studentName?: string;
   studentUniversity?: string;
   examTitle?: string;
-  selectedAnswers: Record<string, string>;
+  selectedAnswers?: Record<string, string>;
   calculatedScore: number;
+  officialGrade?: number;
+  maxScore?: number;
+  status?: 'pending_review' | 'approved';
+  instructorRemarks?: string;
   examSubmitted: boolean;
   submittedAt: string;
+  attemptTimestamps?: number[];
+  studentAnswersDetail?: ExamAttemptAnswerDetail[];
 }
 
 export interface SubmissionData {
@@ -81,42 +97,29 @@ export const saveExamAttempt = async (
     studentUid,
   };
 
-  // حفظ فوري في LocalStorage لضمان الاستمرارية وعدم فقدان البيانات
+  // تحديث الكاش المحلي للطالب نفسه كنسخة احتياطية عند انقطاع الاتصال
   try {
     const key = `asira_exam_attempts_${studentUid}_${courseId}`;
     const existingStr = localStorage.getItem(key);
     const existing: ExamAttemptData[] = existingStr ? JSON.parse(existingStr) : [];
     const idx = existing.findIndex((a) => a.examId === examData.examId);
     if (idx >= 0) {
-      existing[idx] = data;
+      existing[idx] = { ...existing[idx], ...data };
     } else {
       existing.push(data);
     }
     localStorage.setItem(key, JSON.stringify(existing));
-
-    // حفظ في السجل العام لجميع الطلاب لتمكين واجهة المشرف من القراءة الفورية
-    const allKey = 'asira_all_exam_attempts';
-    const allStr = localStorage.getItem(allKey);
-    const allData: Record<string, ExamAttemptData[]> = allStr ? JSON.parse(allStr) : {};
-    if (!allData[courseId]) allData[courseId] = [];
-    const allIdx = allData[courseId].findIndex(
-      (a) => a.studentUid === studentUid && a.examId === examData.examId
-    );
-    if (allIdx >= 0) {
-      allData[courseId][allIdx] = data;
-    } else {
-      allData[courseId].push(data);
-    }
-    localStorage.setItem(allKey, JSON.stringify(allData));
   } catch {
     // تجاهل أخطاء التخزين المحلي
   }
 
+  // المصدر الأساسي للحقيقة هو Firebase Firestore
   try {
     const docRef = doc(db, 'users', studentUid, 'examAttempts', docId);
-    await setDoc(docRef, data);
+    await setDoc(docRef, data, { merge: true });
   } catch (error) {
-    console.info('[StudentDataService] saveExamAttempt fallback to local:', data);
+    console.warn('[StudentDataService] saveExamAttempt cloud write failed, cached locally:', error);
+    throw error;
   }
 };
 
@@ -124,38 +127,26 @@ export const loadExamAttempts = async (
   studentUid: string,
   courseId: string
 ): Promise<ExamAttemptData[]> => {
-  let localAttempts: ExamAttemptData[] = [];
-  try {
-    const key = `asira_exam_attempts_${studentUid}_${courseId}`;
-    const existingStr = localStorage.getItem(key);
-    if (existingStr) {
-      localAttempts = JSON.parse(existingStr);
-    }
-  } catch {
-    localAttempts = [];
-  }
-
+  const cacheKey = `asira_exam_attempts_${studentUid}_${courseId}`;
   try {
     const colRef = collection(db, 'users', studentUid, 'examAttempts');
     const q = query(colRef, where('courseId', '==', courseId));
     const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const fbAttempts = snapshot.docs.map((d) => d.data() as ExamAttemptData);
-      // دمج وتحديث التخزين المحلي
-      const mergedMap = new Map<string, ExamAttemptData>();
-      localAttempts.forEach((a) => mergedMap.set(a.examId, a));
-      fbAttempts.forEach((a) => mergedMap.set(a.examId, a));
-      const combined = Array.from(mergedMap.values());
-      try {
-        localStorage.setItem(`asira_exam_attempts_${studentUid}_${courseId}`, JSON.stringify(combined));
-      } catch {}
-      return combined;
-    }
+    const fbAttempts = snapshot.docs.map((d) => d.data() as ExamAttemptData);
+    // Firebase هو المصدر المعتمد: تحديث الكاش المحلي ليطابق السحابة
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(fbAttempts));
+    } catch {}
+    return fbAttempts;
   } catch (error) {
-    console.info('[StudentDataService] loadExamAttempts using local fallback for', studentUid, courseId);
+    console.info('[StudentDataService] loadExamAttempts offline fallback for', studentUid, courseId);
+    try {
+      const existingStr = localStorage.getItem(cacheKey);
+      return existingStr ? (JSON.parse(existingStr) as ExamAttemptData[]) : [];
+    } catch {
+      return [];
+    }
   }
-
-  return localAttempts;
 };
 
 // ===================================================
@@ -174,42 +165,29 @@ export const saveSubmission = async (
     studentUid,
   };
 
-  // حفظ فوري في LocalStorage للتأكيد على ثبات التسليمات ورقم النسخة
+  // تحديث الكاش المحلي للطالب كنسخة احتياطية فقط
   try {
     const key = `asira_submissions_${studentUid}_${courseId}`;
     const existingStr = localStorage.getItem(key);
     const existing: SubmissionData[] = existingStr ? JSON.parse(existingStr) : [];
     const idx = existing.findIndex((s) => s.assignmentId === submission.assignmentId);
     if (idx >= 0) {
-      existing[idx] = data;
+      existing[idx] = { ...existing[idx], ...data };
     } else {
       existing.push(data);
     }
     localStorage.setItem(key, JSON.stringify(existing));
-
-    // حفظ في السجل العام لجميع التسليمات ليستطيع المدرس استعراضها وتصحيحها
-    const allKey = 'asira_all_submissions';
-    const allStr = localStorage.getItem(allKey);
-    const allData: Record<string, SubmissionData[]> = allStr ? JSON.parse(allStr) : {};
-    if (!allData[courseId]) allData[courseId] = [];
-    const allIdx = allData[courseId].findIndex(
-      (s) => s.studentUid === studentUid && s.assignmentId === submission.assignmentId
-    );
-    if (allIdx >= 0) {
-      allData[courseId][allIdx] = data;
-    } else {
-      allData[courseId].push(data);
-    }
-    localStorage.setItem(allKey, JSON.stringify(allData));
   } catch {
     // تجاهل أخطاء التخزين المحلي
   }
 
+  // المصدر الأساسي للحقيقة هو Firebase Firestore
   try {
     const docRef = doc(db, 'users', studentUid, 'submissions', docId);
-    await setDoc(docRef, data);
+    await setDoc(docRef, data, { merge: true });
   } catch (error) {
-    console.info('[StudentDataService] saveSubmission fallback to local:', data);
+    console.warn('[StudentDataService] saveSubmission cloud write failed, cached locally:', error);
+    throw error;
   }
 };
 
@@ -217,37 +195,26 @@ export const loadSubmissions = async (
   studentUid: string,
   courseId: string
 ): Promise<SubmissionData[]> => {
-  let localSubs: SubmissionData[] = [];
-  try {
-    const key = `asira_submissions_${studentUid}_${courseId}`;
-    const existingStr = localStorage.getItem(key);
-    if (existingStr) {
-      localSubs = JSON.parse(existingStr);
-    }
-  } catch {
-    localSubs = [];
-  }
-
+  const cacheKey = `asira_submissions_${studentUid}_${courseId}`;
   try {
     const colRef = collection(db, 'users', studentUid, 'submissions');
     const q = query(colRef, where('courseId', '==', courseId));
     const snapshot = await getDocs(q);
-    if (!snapshot.empty) {
-      const fbSubs = snapshot.docs.map((d) => d.data() as SubmissionData);
-      const mergedMap = new Map<string, SubmissionData>();
-      localSubs.forEach((s) => mergedMap.set(s.assignmentId, s));
-      fbSubs.forEach((s) => mergedMap.set(s.assignmentId, s));
-      const combined = Array.from(mergedMap.values());
-      try {
-        localStorage.setItem(`asira_submissions_${studentUid}_${courseId}`, JSON.stringify(combined));
-      } catch {}
-      return combined;
-    }
+    const fbSubs = snapshot.docs.map((d) => d.data() as SubmissionData);
+    // Firebase هو المصدر المعتمد: تحديث الكاش المحلي ليطابق السحابة
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(fbSubs));
+    } catch {}
+    return fbSubs;
   } catch (error) {
-    console.info('[StudentDataService] loadSubmissions using local fallback for', studentUid, courseId);
+    console.info('[StudentDataService] loadSubmissions offline fallback for', studentUid, courseId);
+    try {
+      const existingStr = localStorage.getItem(cacheKey);
+      return existingStr ? (JSON.parse(existingStr) as SubmissionData[]) : [];
+    } catch {
+      return [];
+    }
   }
-
-  return localSubs;
 };
 
 // ===================================================
@@ -267,10 +234,15 @@ export const saveCompletedLessons = async (
   };
 
   try {
+    localStorage.setItem(`asira_completed_lessons_${studentUid}_${courseId}`, JSON.stringify(lessonIds));
+  } catch {}
+
+  try {
     const docRef = doc(db, 'users', studentUid, 'progress', courseId);
-    await setDoc(docRef, data);
+    await setDoc(docRef, data, { merge: true });
   } catch (error) {
-    console.info('[StudentDataService] saveCompletedLessons fallback:', data);
+    console.warn('[StudentDataService] saveCompletedLessons cloud write failed, cached locally:', error);
+    throw error;
   }
 };
 
@@ -278,17 +250,25 @@ export const loadCompletedLessons = async (
   studentUid: string,
   courseId: string
 ): Promise<string[]> => {
+  const cacheKey = `asira_completed_lessons_${studentUid}_${courseId}`;
   try {
     const docRef = doc(db, 'users', studentUid, 'progress', courseId);
     const snapshot = await getDoc(docRef);
-    if (snapshot.exists()) {
-      const data = snapshot.data();
-      return (data.lessonIds as string[]) || [];
-    }
+    const lessonIds = snapshot.exists() ? ((snapshot.data().lessonIds as string[]) || []) : [];
+    // تحديث الكاش المحلي ليطابق السحابة
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(lessonIds));
+    } catch {}
+    return lessonIds;
   } catch (error) {
-    console.info('[StudentDataService] loadCompletedLessons fallback for', studentUid, courseId);
+    console.info('[StudentDataService] loadCompletedLessons offline fallback for', studentUid, courseId);
+    try {
+      const saved = localStorage.getItem(cacheKey);
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
   }
-  return [];
 };
 
 // ===================================================
@@ -313,9 +293,10 @@ export const savePracticalGrade = async (
 
   try {
     const docRef = doc(db, 'users', studentUid, 'practicalGrades', courseId);
-    await setDoc(docRef, data);
+    await setDoc(docRef, data, { merge: true });
   } catch (error) {
-    console.info('[StudentDataService] savePracticalGrade fallback:', data);
+    console.warn('[StudentDataService] savePracticalGrade failed:', error);
+    throw error;
   }
 };
 
@@ -355,37 +336,8 @@ export const loadAllStudentDataForCourse = async (
     completedLessons: {},
   };
 
-  // دمج البيانات المحفوظة محلياً لضمان الظهور الفوري في لوحة تحكم المشرف
   try {
-    const allSubsStr = localStorage.getItem('asira_all_submissions');
-    if (allSubsStr) {
-      const allSubs: Record<string, SubmissionData[]> = JSON.parse(allSubsStr);
-      const courseSubs = allSubs[courseId] || [];
-      courseSubs.forEach((sub) => {
-        if (!result.submissions[sub.studentUid]) {
-          result.submissions[sub.studentUid] = [];
-        }
-        result.submissions[sub.studentUid].push(sub);
-      });
-    }
-
-    const allExamsStr = localStorage.getItem('asira_all_exam_attempts');
-    if (allExamsStr) {
-      const allExams: Record<string, ExamAttemptData[]> = JSON.parse(allExamsStr);
-      const courseExams = allExams[courseId] || [];
-      courseExams.forEach((att) => {
-        if (!result.examAttempts[att.studentUid]) {
-          result.examAttempts[att.studentUid] = [];
-        }
-        result.examAttempts[att.studentUid].push(att);
-      });
-    }
-  } catch {
-    // تجاهل أخطاء التخزين المحلي
-  }
-
-  try {
-    // تسليمات التكليفات من Firebase
+    // تسليمات التكليفات من Firebase (المصدر المعتمد)
     const submissionsQuery = query(
       collectionGroup(db, 'submissions'),
       where('courseId', '==', courseId)
@@ -410,7 +362,7 @@ export const loadAllStudentDataForCourse = async (
   }
 
   try {
-    // محاولات الاختبار من Firebase
+    // محاولات الاختبار من Firebase (المصدر المعتمد)
     const examsQuery = query(
       collectionGroup(db, 'examAttempts'),
       where('courseId', '==', courseId)
@@ -465,4 +417,305 @@ export const loadAllStudentDataForCourse = async (
   }
 
   return result;
+};
+
+// ===================================================
+// 5.5. اشتراك حي وفوري لبيانات الطلاب لكورس محدد (Real-Time Sync - H-04)
+// ===================================================
+
+export const subscribeToCourseStudentData = (
+  courseId: string,
+  options: { isStaff: boolean; studentUid?: string },
+  onUpdate: (data: AllStudentCourseData) => void,
+  onError?: (err: unknown) => void
+): (() => void) => {
+  const emptyResult = (): AllStudentCourseData => ({
+    submissions: {},
+    examAttempts: {},
+    practicalGrades: {},
+    completedLessons: {},
+  });
+
+  if (!courseId) {
+    onUpdate(emptyResult());
+    return () => {};
+  }
+
+  const state: AllStudentCourseData = emptyResult();
+  const emit = () => {
+    onUpdate({
+      submissions: { ...state.submissions },
+      examAttempts: { ...state.examAttempts },
+      practicalGrades: { ...state.practicalGrades },
+      completedLessons: { ...state.completedLessons },
+    });
+  };
+
+  const unsubscribers: Array<() => void> = [];
+
+  if (options.isStaff) {
+    try {
+      const subQ = query(collectionGroup(db, 'submissions'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          subQ,
+          (snap) => {
+            const grouped: Record<string, SubmissionData[]> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as SubmissionData;
+              if (!grouped[data.studentUid]) grouped[data.studentUid] = [];
+              const idx = grouped[data.studentUid].findIndex((s) => s.assignmentId === data.assignmentId);
+              if (idx >= 0) grouped[data.studentUid][idx] = data;
+              else grouped[data.studentUid].push(data);
+            });
+            state.submissions = grouped;
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Realtime submissions listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const examQ = query(collectionGroup(db, 'examAttempts'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          examQ,
+          (snap) => {
+            const grouped: Record<string, ExamAttemptData[]> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as ExamAttemptData;
+              if (!grouped[data.studentUid]) grouped[data.studentUid] = [];
+              const idx = grouped[data.studentUid].findIndex((a) => a.examId === data.examId);
+              if (idx >= 0) grouped[data.studentUid][idx] = data;
+              else grouped[data.studentUid].push(data);
+            });
+            state.examAttempts = grouped;
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Realtime examAttempts listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const gradesQ = query(collectionGroup(db, 'practicalGrades'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          gradesQ,
+          (snap) => {
+            const grouped: Record<string, { score: number; notes: string }> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as PracticalGradeData;
+              grouped[data.studentUid] = { score: data.score, notes: data.notes };
+            });
+            state.practicalGrades = grouped;
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Realtime practicalGrades listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const progQ = query(collectionGroup(db, 'progress'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          progQ,
+          (snap) => {
+            const grouped: Record<string, string[]> = {};
+            snap.docs.forEach((d) => {
+              const data = d.data() as { studentUid: string; lessonIds: string[] };
+              grouped[data.studentUid] = data.lessonIds || [];
+            });
+            state.completedLessons = grouped;
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Realtime progress listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+    } catch (err) {
+      onError?.(err);
+    }
+  } else if (options.studentUid) {
+    const uid = options.studentUid;
+    try {
+      const subQ = query(collection(db, 'users', uid, 'submissions'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          subQ,
+          (snap) => {
+            const subs = snap.docs.map((d) => d.data() as SubmissionData);
+            state.submissions = subs.length > 0 ? { [uid]: subs } : {};
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Student submissions listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const examQ = query(collection(db, 'users', uid, 'examAttempts'), where('courseId', '==', courseId));
+      unsubscribers.push(
+        onSnapshot(
+          examQ,
+          (snap) => {
+            const attempts = snap.docs.map((d) => d.data() as ExamAttemptData);
+            state.examAttempts = attempts.length > 0 ? { [uid]: attempts } : {};
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Student examAttempts listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const gradeDoc = doc(db, 'users', uid, 'practicalGrades', courseId);
+      unsubscribers.push(
+        onSnapshot(
+          gradeDoc,
+          (snap) => {
+            if (snap.exists()) {
+              const data = snap.data() as PracticalGradeData;
+              state.practicalGrades = { [uid]: { score: data.score, notes: data.notes } };
+            } else {
+              state.practicalGrades = {};
+            }
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Student practicalGrades listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+
+      const progDoc = doc(db, 'users', uid, 'progress', courseId);
+      unsubscribers.push(
+        onSnapshot(
+          progDoc,
+          (snap) => {
+            state.completedLessons = snap.exists()
+              ? { [uid]: ((snap.data().lessonIds as string[]) || []) }
+              : {};
+            emit();
+          },
+          (err) => {
+            console.info('[StudentDataService] Student progress listener fallback:', err.message);
+            onError?.(err);
+          }
+        )
+      );
+    } catch (err) {
+      onError?.(err);
+    }
+  }
+
+  return () => {
+    unsubscribers.forEach((unsub) => unsub());
+  };
+};
+
+// ===================================================
+// 6. عزل وحفظ مفاتيح إجابات الاختبارات (Answer Key Isolation - C-02)
+// ===================================================
+
+export const saveExamAnswerKey = async (
+  courseId: string,
+  examId: string,
+  answers: Record<string, number>
+): Promise<void> => {
+  if (!courseId || !examId) return;
+  try {
+    const keyRef = doc(db, 'courses', courseId, 'exams', examId, 'answerKey', 'key');
+    await setDoc(keyRef, {
+      examId,
+      courseId,
+      answers,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.warn('[StudentDataService] Failed to save protected answerKey:', error);
+    throw error;
+  }
+};
+
+export const loadCourseExamAnswerKeys = async (
+  courseId: string,
+  examIds: string[]
+): Promise<Record<string, Record<string, number>>> => {
+  const keysMap: Record<string, Record<string, number>> = {};
+  if (!courseId || examIds.length === 0) return keysMap;
+
+  await Promise.all(
+    examIds.map(async (examId) => {
+      try {
+        const keyRef = doc(db, 'courses', courseId, 'exams', examId, 'answerKey', 'key');
+        const snap = await getDoc(keyRef);
+        if (snap.exists()) {
+          const data = snap.data() as { answers?: Record<string, number> };
+          if (data.answers) {
+            keysMap[examId] = data.answers;
+          }
+        }
+      } catch {
+        // الصلاحية محصورة بالمدرس والمدير
+      }
+    })
+  );
+
+  return keysMap;
+};
+
+/**
+ * تصحيح محاولة الطالب داخل متصفح المدرس/المدير فقط باستخدام مفتاح الإجابات المعزول
+ */
+export const gradeAttemptWithAnswerKey = (
+  questions: Array<{ id: string; text: string; options: string[]; points: number; correctIndex?: number }>,
+  selectedAnswers: Record<string, string>,
+  secretKey?: Record<string, number>
+): {
+  calculatedScore: number;
+  maxScore: number;
+  details: ExamAttemptAnswerDetail[];
+} => {
+  let calculatedScore = 0;
+  let maxScore = 0;
+
+  const details: ExamAttemptAnswerDetail[] = questions.map((q) => {
+    const pts = Number(q.points) || 0;
+    maxScore += pts;
+    const correctIdx = typeof secretKey?.[q.id] === 'number' ? secretKey[q.id] : q.correctIndex;
+    const studentRaw = selectedAnswers[q.id];
+    const studentIdx = studentRaw !== undefined && studentRaw !== '' ? Number(studentRaw) : -1;
+    const isCorrect = typeof correctIdx === 'number' && studentIdx === correctIdx;
+    const earned = isCorrect ? pts : 0;
+    calculatedScore += earned;
+
+    return {
+      qId: q.id,
+      questionText: q.text,
+      studentAnswer:
+        studentIdx >= 0 && q.options?.[studentIdx] !== undefined
+          ? q.options[studentIdx]
+          : studentRaw || 'لم يُجب',
+      correctAnswer:
+        typeof correctIdx === 'number' && q.options?.[correctIdx] !== undefined
+          ? q.options[correctIdx]
+          : 'غير محدد',
+      points: earned,
+      maxPoints: pts,
+      isCorrect,
+    };
+  });
+
+  return { calculatedScore, maxScore, details };
 };

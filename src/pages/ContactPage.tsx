@@ -2,8 +2,11 @@ import React, { useState } from 'react';
 import { Mail, Send, MessageCircle, CheckCircle2, ChevronDown, ChevronUp, Loader2, AlertTriangle } from 'lucide-react';
 import { db } from '../services/firebaseConfig';
 import { doc, setDoc } from 'firebase/firestore';
+import { useToast } from '../contexts/ToastContext';
+import { sanitizeInput } from '../utils/security';
 
 export const ContactPage: React.FC = () => {
+  const { showSuccess, showError } = useToast();
   const [formSent, setFormSent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,10 +49,10 @@ export const ContactPage: React.FC = () => {
       const msgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       await setDoc(doc(db, 'contactMessages', msgId), {
         id: msgId,
-        name: name.trim(),
-        email: email.trim(),
-        subject: subject.trim() || 'استفسار أكاديمي عام',
-        message: message.trim(),
+        name: sanitizeInput(name, 120),
+        email: sanitizeInput(email, 160),
+        subject: sanitizeInput(subject, 200) || 'استفسار أكاديمي عام',
+        message: sanitizeInput(message, 2900),
         createdAt: new Date().toISOString(),
         status: 'pending'
       });
@@ -58,10 +61,12 @@ export const ContactPage: React.FC = () => {
       setEmail('');
       setSubject('');
       setMessage('');
+      showSuccess('تم استلام رسالتك وحفظها بنجاح، وسيتواصل معك الفريق الأكاديمي قريباً.');
     } catch (err: any) {
-      console.warn('[ContactPage] Cloud message save fallback:', err);
-      // في حال تعذر الحفظ السحابي (مثل انقطاع الاتصال) يتم التوثيق وتنبيه المستخدم
-      setFormSent(true);
+      console.warn('[ContactPage] Cloud message save failed:', err);
+      const errMsg = 'تعذر إرسال الرسالة إلى الخادم في الوقت الحالي. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.';
+      setError(errMsg);
+      showError(errMsg);
     } finally {
       setLoading(false);
     }

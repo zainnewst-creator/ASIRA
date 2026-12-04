@@ -1,71 +1,85 @@
 // ===================================================
 // محرك التكليفات والاختبارات والتصحيح الآمن (Assessment Engine)
+// موحّد مع مسارات Firestore المعتمدة في studentDataService.ts (H-02)
 // ===================================================
-import { 
-  doc, 
-  getDoc, 
-  setDoc, 
-  updateDoc 
-} from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from './firebaseConfig';
-import { 
-  AssignmentSubmission, 
-  ExamAttempt, 
-  OfficialGrade, 
-  ExamQuestion 
+import {
+  AssignmentSubmission,
+  ExamAttempt,
+  OfficialGrade,
+  ExamQuestion,
 } from '../types';
 import { logAuditEvent } from './auditService';
+import {
+  saveSubmission,
+  saveExamAttempt,
+  gradeAttemptWithAnswerKey,
+  SubmissionData,
+} from './studentDataService';
 
-// 1. تسليم التكليف برابط Google Drive مع إدارة النسخ (Revisions)
+// 1. تسليم التكليف برابط Google Drive مع إدارة النسخ (Revisions) على المسار الموحد users/{uid}/submissions
 export const submitAssignment = async (
   assignmentId: string,
   courseId: string,
   studentUid: string,
   studentName: string,
   driveFileUrl: string,
-  studentNotes?: string
+  studentNotes?: string,
+  assignmentTitle: string = 'التكليف الأكاديمي',
+  maxScore: number = 20
 ): Promise<AssignmentSubmission> => {
-  const subDocRef = doc(db, 'courses', courseId, 'assignments', assignmentId, 'submissions', studentUid);
-  
-  let existingSubmission: AssignmentSubmission | null = null;
+  const docId = `${courseId}_${assignmentId}`;
+  const subDocRef = doc(db, 'users', studentUid, 'submissions', docId);
+
+  let existingVersion = 0;
   try {
     const snap = await getDoc(subDocRef);
     if (snap.exists()) {
-      existingSubmission = snap.data() as AssignmentSubmission;
+      const existing = snap.data() as SubmissionData;
+      existingVersion = existing.version || 1;
     }
-  } catch (e) {
-    // Fallback to local
+  } catch {
+    // في حال عدم وجود وثيقة سابقة
   }
 
-  const nextVersion = existingSubmission ? existingSubmission.latestVersion + 1 : 1;
-  const newHistoryEntry = {
-    version: nextVersion,
-    fileUrl: driveFileUrl,
-    submittedAt: new Date().toISOString(),
-    studentNotes,
-  };
+  const nextVersion = existingVersion + 1;
+  const submittedAt = new Date().toISOString();
 
-  const submissionData: AssignmentSubmission = {
-    id: `${assignmentId}_${studentUid}`,
+  await saveSubmission(studentUid, courseId, {
+    assignmentId,
+    assignmentTitle,
+    studentName,
+    driveFileUrl,
+    status: 'submitted',
+    grade: null,
+    maxScore,
+    instructorFeedback: '',
+    version: nextVersion,
+    submittedAt,
+    revisionNotes: studentNotes || '',
+  });
+
+  return {
+    id: docId,
     assignmentId,
     courseId,
     studentUid,
     studentName,
     latestVersion: nextVersion,
     status: 'submitted',
-    history: existingSubmission ? [...existingSubmission.history, newHistoryEntry] : [newHistoryEntry],
+    history: [
+      {
+        version: nextVersion,
+        fileUrl: driveFileUrl,
+        submittedAt,
+        studentNotes,
+      },
+    ],
   };
-
-  try {
-    await setDoc(subDocRef, submissionData);
-  } catch (err) {
-    console.info('[Assessment] Submission saved locally:', submissionData);
-  }
-
-  return submissionData;
 };
 
-// 2. تصحيح التكليف من المدرس (إدخال الدرجة أو طلب تعديل)
+// 2. تصحيح التكليف من المدرس على المسار الموحد users/{uid}/submissions
 export const gradeAssignmentSubmission = async (
   assignmentId: string,
   courseId: string,
@@ -75,115 +89,126 @@ export const gradeAssignmentSubmission = async (
   instructorUid: string,
   requestRevision: boolean = false
 ): Promise<void> => {
-  const subDocRef = doc(db, 'courses', courseId, 'assignments', assignmentId, 'submissions', studentUid);
+  const docId = `${courseId}_${assignmentId}`;
+  const subDocRef = doc(db, 'users', studentUid, 'submissions', docId);
   const status = requestRevision ? 'revision_required' : 'graded';
 
+  let existing: Partial<SubmissionData> = {};
   try {
-    await updateDoc(subDocRef, {
-      grade: requestRevision ? null : grade,
-      feedback,
-      status,
-      gradedBy: instructorUid,
-      gradedAt: new Date().toISOString(),
-    });
+    const snap = await getDoc(subDocRef);
+    if (snap.exists()) existing = snap.data() as SubmissionData;
+  } catch {}
 
-    if (!requestRevision) {
-      // رصد الدرجة في سجل الدرجات الرسمية
-      const gradeDocRef = doc(db, 'courses', courseId, 'officialGrades', `${studentUid}_${assignmentId}`);
-      await setDoc(gradeDocRef, {
-        id: `${studentUid}_${assignmentId}`,
-        studentUid,
-        courseId,
-        assessmentType: 'assignment',
-        assessmentId: assignmentId,
-        rawScore: grade,
-        maxScore: 20,
-        status: 'approved',
-        approvedBy: instructorUid,
-        approvedAt: new Date().toISOString(),
-        remarks: feedback,
-      });
+  await saveSubmission(studentUid, courseId, {
+    assignmentId,
+    assignmentTitle: existing.assignmentTitle || 'التكليف الأكاديمي',
+    studentName: existing.studentName,
+    studentUniversity: existing.studentUniversity,
+    driveFileUrl: existing.driveFileUrl || '',
+    status,
+    grade: requestRevision ? null : grade,
+    maxScore: existing.maxScore || 20,
+    instructorFeedback: feedback,
+    version: existing.version || 1,
+    submittedAt: existing.submittedAt || new Date().toISOString(),
+    revisionNotes: requestRevision ? feedback : existing.revisionNotes || '',
+  });
 
-      await logAuditEvent(
-        instructorUid,
-        'instructor',
-        'assignment_graded',
-        'officialGrades',
-        `${studentUid}_${assignmentId}`,
-        { grade, assignmentId, studentUid }
-      );
-    }
-  } catch (err) {
-    console.info('[Assessment] Assignment graded locally:', { grade, status });
+  if (!requestRevision) {
+    await logAuditEvent(
+      instructorUid,
+      'instructor',
+      'assignment_graded',
+      'submissions',
+      docId,
+      { grade, assignmentId, studentUid, courseId }
+    ).catch(() => {});
   }
 };
 
-// 3. تسليم محاولة الاختبار النظري من الطالب (إجابات خام دون مفتاح الحل)
+// 3. تسليم محاولة الاختبار النظري من الطالب على المسار الموحد users/{uid}/examAttempts
 export const submitExamAttempt = async (
   examId: string,
   courseId: string,
   studentUid: string,
   attemptNumber: number,
-  studentAnswers: Record<string, number>
+  studentAnswers: Record<string, number>,
+  examTitle?: string,
+  maxScore: number = 30
 ): Promise<ExamAttempt> => {
-  const attemptDocId = `${studentUid}_${examId}_attempt_${attemptNumber}`;
-  const attemptData: ExamAttempt = {
-    id: attemptDocId,
+  const submittedAt = new Date().toISOString();
+  const stringAnswers: Record<string, string> = {};
+  Object.entries(studentAnswers).forEach(([k, v]) => {
+    stringAnswers[k] = String(v);
+  });
+
+  await saveExamAttempt(studentUid, courseId, {
+    examId,
+    examTitle,
+    selectedAnswers: stringAnswers,
+    calculatedScore: 0,
+    maxScore,
+    status: 'pending_review',
+    examSubmitted: true,
+    submittedAt,
+  });
+
+  return {
+    id: `${courseId}_${examId}`,
     studentUid,
     examId,
     courseId,
     attemptNumber,
     studentAnswers,
     startedAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-    submittedAt: new Date().toISOString(),
+    submittedAt,
     status: 'submitted',
   };
-
-  try {
-    const attemptRef = doc(db, 'courses', courseId, 'exams', examId, 'attempts', attemptDocId);
-    await setDoc(attemptRef, attemptData);
-  } catch (err) {
-    console.info('[Assessment] Exam attempt saved locally:', attemptData);
-  }
-
-  return attemptData;
 };
 
-// 4. التصحيح التلقائي الآمن داخل متصفح المدرس (Calculated Draft Preview)
+// 4. التصحيح التلقائي الآمن داخل متصفح المدرس (Calculated Draft Preview) باستخدام المحرك الموحد
 export const calculateInstructorGradePreview = (
   questions: ExamQuestion[],
   studentAnswers: Record<string, number>,
   secretAnswerKey: Record<string, number>
 ): {
-  detailedResults: { questionId: string; studentChoice: number; correctChoice: number; isCorrect: boolean; points: number }[];
+  detailedResults: {
+    questionId: string;
+    studentChoice: number;
+    correctChoice: number;
+    isCorrect: boolean;
+    points: number;
+  }[];
   totalScore: number;
   maxScore: number;
 } => {
-  let totalScore = 0;
-  let maxScore = 0;
+  const stringAnswers: Record<string, string> = {};
+  Object.entries(studentAnswers).forEach(([k, v]) => {
+    stringAnswers[k] = String(v);
+  });
 
-  const detailedResults = questions.map((q) => {
+  const graded = gradeAttemptWithAnswerKey(questions, stringAnswers, secretAnswerKey);
+  const detailedResults = questions.map((q, idx) => {
+    const detail = graded.details[idx];
     const studentChoice = studentAnswers[q.id];
     const correctChoice = secretAnswerKey[q.id];
-    const isCorrect = studentChoice === correctChoice;
-    const points = isCorrect ? q.points : 0;
-
-    totalScore += points;
-    maxScore += q.points;
-
     return {
       questionId: q.id,
       studentChoice,
       correctChoice,
-      isCorrect,
-      points,
+      isCorrect: detail?.isCorrect ?? false,
+      points: detail?.points ?? 0,
     };
   });
 
-  return { detailedResults, totalScore, maxScore };
+  return {
+    detailedResults,
+    totalScore: graded.calculatedScore,
+    maxScore: graded.maxScore,
+  };
 };
 
-// 5. اعتماد ونشر الدرجة الرسمية للاختبار من قبل المدرس المخول (Official Commitment)
+// 5. اعتماد ونشر الدرجة الرسمية للاختبار على المسار الموحد users/{uid}/examAttempts
 export const commitOfficialExamGrade = async (
   examId: string,
   courseId: string,
@@ -193,9 +218,46 @@ export const commitOfficialExamGrade = async (
   instructorUid: string,
   remarks?: string
 ): Promise<OfficialGrade> => {
-  const gradeId = `${studentUid}_${examId}`;
-  const officialGrade: OfficialGrade = {
-    id: gradeId,
+  const docId = `${courseId}_${examId}`;
+  const attemptRef = doc(db, 'users', studentUid, 'examAttempts', docId);
+  let existingAnswers: Record<string, string> = {};
+  let examTitle = examId;
+  let submittedAt = new Date().toISOString();
+
+  try {
+    const snap = await getDoc(attemptRef);
+    if (snap.exists()) {
+      const data = snap.data();
+      existingAnswers = data.selectedAnswers || {};
+      examTitle = data.examTitle || examId;
+      submittedAt = data.submittedAt || submittedAt;
+    }
+  } catch {}
+
+  await saveExamAttempt(studentUid, courseId, {
+    examId,
+    examTitle,
+    selectedAnswers: existingAnswers,
+    calculatedScore: finalScore,
+    officialGrade: finalScore,
+    maxScore,
+    status: 'approved',
+    instructorRemarks: remarks || '',
+    examSubmitted: true,
+    submittedAt,
+  });
+
+  await logAuditEvent(
+    instructorUid,
+    'instructor',
+    'exam_grade_approved',
+    'examAttempts',
+    docId,
+    { finalScore, maxScore, studentUid, examId, courseId }
+  ).catch(() => {});
+
+  return {
+    id: `${studentUid}_${examId}`,
     studentUid,
     courseId,
     assessmentType: 'theory_exam',
@@ -207,22 +269,4 @@ export const commitOfficialExamGrade = async (
     approvedAt: new Date().toISOString(),
     remarks,
   };
-
-  try {
-    const gradeRef = doc(db, 'courses', courseId, 'officialGrades', gradeId);
-    await setDoc(gradeRef, officialGrade);
-
-    await logAuditEvent(
-      instructorUid,
-      'instructor',
-      'exam_grade_approved',
-      'officialGrades',
-      gradeId,
-      { finalScore, maxScore, studentUid, examId }
-    );
-  } catch (err) {
-    console.info('[Assessment] Official grade committed locally:', officialGrade);
-  }
-
-  return officialGrade;
 };

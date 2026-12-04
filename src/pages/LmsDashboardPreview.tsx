@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   Course,
   ResearchPaper,
@@ -15,15 +15,21 @@ import {
   MockAuditLogItem,
   INITIAL_CURRICULA
 } from '../data/mockData';
-import { StudentDashboard } from '../components/lms/StudentDashboard';
-import { InstructorDashboard } from '../components/lms/InstructorDashboard';
-import { AdminDashboard } from '../components/lms/AdminDashboard';
+import { ErrorBoundary } from '../components/ErrorBoundary';
+import { NotificationBell } from '../components/NotificationBell';
+import { useToast } from '../contexts/ToastContext';
+
+// التحميل الكسول للوحات التحكم لتقسيم الحزمة وتسريع الدخول (Code Splitting)
+const StudentDashboard = lazy(() => import('../components/lms/StudentDashboard').then((m) => ({ default: m.StudentDashboard })));
+const InstructorDashboard = lazy(() => import('../components/lms/InstructorDashboard').then((m) => ({ default: m.InstructorDashboard })));
+const AdminDashboard = lazy(() => import('../components/lms/AdminDashboard').then((m) => ({ default: m.AdminDashboard })));
 import {
-  loadAllStudentDataForCourse,
+  subscribeToCourseStudentData,
+  loadCourseExamAnswerKeys,
+  gradeAttemptWithAnswerKey,
   saveSubmission as fbSaveSubmission,
   saveExamAttempt as fbSaveExamAttempt,
   savePracticalGrade as fbSavePracticalGrade,
-  loadPracticalGrades as fbLoadPracticalGrades,
 } from '../services/studentDataService';
 import { logAuditEvent } from '../services/auditService';
 import { sendNotification } from '../services/notificationService';
@@ -36,7 +42,9 @@ import {
   ArrowRight,
   LogOut,
   Sparkles,
-  UserCircle2
+  UserCircle2,
+  Moon,
+  Sun
 } from 'lucide-react';
 
 interface LmsDashboardPreviewProps {
@@ -53,6 +61,7 @@ interface LmsDashboardPreviewProps {
   userRole: UserRole;
   userName: string;
   userUid?: string;
+  isDataLoading?: boolean;
   enrollments?: MockPendingEnrollment[];
   onApproveEnrollment?: (id: string) => void;
   onRejectEnrollment?: (id: string) => void;
@@ -76,6 +85,8 @@ interface LmsDashboardPreviewProps {
   onLogout: () => void;
   onBackToPortal: () => void;
   onOpenProfile?: () => void;
+  isDark?: boolean;
+  toggleTheme?: () => void;
 }
 
 export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
@@ -92,6 +103,7 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
   userRole: initialRole,
   userName: initialName,
   userUid = '',
+  isDataLoading = false,
   enrollments: propEnrollments,
   onApproveEnrollment: propOnApproveEnrollment,
   onRejectEnrollment: propOnRejectEnrollment,
@@ -109,7 +121,10 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
   onLogout,
   onBackToPortal,
   onOpenProfile,
+  isDark = false,
+  toggleTheme,
 }) => {
+  const { showSuccess, showError } = useToast();
   // الدور النشط
   const [activeRole, setActiveRole] = useState<UserRole>(initialRole);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
@@ -127,6 +142,15 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
 
   const [localEnrollments, setLocalEnrollments] = useState<MockPendingEnrollment[]>([]);
   const enrollments = propEnrollments || localEnrollments;
+  const studentApprovedCourseIds = (enrollments || [])
+    .filter((e) => e.studentUid === (userUid || 'student-current') && e.status === 'approved')
+    .map((e) => e.courseId);
+  const effectiveActiveCourseId =
+    selectedCourseId ||
+    (initialRole === 'student' && activeRole === 'student'
+      ? (studentApprovedCourseIds[0] || '')
+      : (courses[0]?.id || ''));
+  const resolvedCurriculum = (effectiveActiveCourseId && activeCurricula[effectiveActiveCourseId]) || currentCurriculum;
   const [localCertRequests, setLocalCertRequests] = useState<MockCertificateRequest[]>(() => {
     try {
       const saved = localStorage.getItem('asira_cert_requests');
@@ -138,21 +162,57 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
   const certRequests = propCertRequests || localCertRequests;
   const [auditLogs, setAuditLogs] = useState<MockAuditLogItem[]>([]);
   const [practicalGrades, setPracticalGrades] = useState<Record<string, { score: number; notes: string }>>({});
+  const [completedLessonsMap, setCompletedLessonsMap] = useState<Record<string, string[]>>({});
+  const [answerKeysMap, setAnswerKeysMap] = useState<Record<string, Record<string, number>>>({});
+  const [isCourseDataLoading, setIsCourseDataLoading] = useState<boolean>(false);
 
-  // تحميل بيانات الطلاب من Firebase عند تبديل الكورس النشط
+  // اشتراك حي وفوري في بيانات الطلاب من Firebase عند تبديل الكورس النشط (H-04)
   useEffect(() => {
-    if (!activeCourseId) return;
+    const targetCourseId = effectiveActiveCourseId;
+    if (!targetCourseId) {
+      setSubmissions([]);
+      setExamAttempts([]);
+      setPracticalGrades({});
+      setCompletedLessonsMap({});
+      setAnswerKeysMap({});
+      setIsCourseDataLoading(false);
+      return;
+    }
 
-    // تحميل بيانات التكليفات والاختبارات والدرجات العملية لجميع الطلاب
-    loadAllStudentDataForCourse(activeCourseId).then((data) => {
-      // دمج التسليمات من Firebase مع الحالة الحالية
-      if (data.submissions && Object.keys(data.submissions).length > 0) {
+    let cancelled = false;
+    setIsCourseDataLoading(true);
+
+    const courseExams = (resolvedCurriculum.modules || []).flatMap((m) => m.exams || []);
+    const isStaff = activeRole === 'instructor' || activeRole === 'admin';
+    let loadedKeys: Record<string, Record<string, number>> = {};
+
+    if (isStaff && courseExams.length > 0) {
+      loadCourseExamAnswerKeys(targetCourseId, courseExams.map((e) => e.id))
+        .then((keys) => {
+          if (cancelled) return;
+          loadedKeys = keys;
+          setAnswerKeysMap(keys);
+        })
+        .catch(() => {});
+    } else {
+      setAnswerKeysMap({});
+    }
+
+    const unsubscribe = subscribeToCourseStudentData(
+      targetCourseId,
+      { isStaff, studentUid: userUid },
+      (data) => {
+        if (cancelled) return;
+
+        setCompletedLessonsMap(data.completedLessons || {});
+
+        // دمج التسليمات الحية من Firebase
         const fbSubmissions: MockStudentSubmission[] = [];
-        Object.entries(data.submissions).forEach(([uid, subs]) => {
+        Object.entries(data.submissions || {}).forEach(([uid, subs]) => {
           const enrolled = enrollments?.find((e) => e.studentUid === uid);
           subs.forEach((sub) => {
             fbSubmissions.push({
-              id: sub.assignmentId || `sub-fb-${Date.now()}-${Math.random()}`,
+              id: sub.assignmentId || `sub-fb-${uid}`,
               studentUid: uid,
               studentName: sub.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
               university: sub.studentUniversity || enrolled?.university || 'باحث أكاديمي',
@@ -168,81 +228,70 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
             });
           });
         });
-        if (fbSubmissions.length > 0) {
-          setSubmissions((prev) => {
-            const merged = [...prev];
-            fbSubmissions.forEach((fb) => {
-              const existsIdx = merged.findIndex((s) =>
-                s.studentUid === fb.studentUid && s.assignmentTitle === fb.assignmentTitle
-              );
-              if (existsIdx >= 0) {
-                merged[existsIdx] = { ...merged[existsIdx], ...fb, id: merged[existsIdx].id };
-              } else {
-                merged.push(fb);
-              }
-            });
-            return merged;
-          });
-        }
-      }
+        setSubmissions(fbSubmissions);
 
-      // دمج محاولات الاختبار من Firebase
-      if (data.examAttempts && Object.keys(data.examAttempts).length > 0) {
+        // دمج محاولات الاختبار الحية من Firebase مع التصحيح الآمن للمدرس
         const fbAttempts: MockExamAttemptForInstructor[] = [];
-        Object.entries(data.examAttempts).forEach(([uid, attempts]) => {
+        Object.entries(data.examAttempts || {}).forEach(([uid, attempts]) => {
           const enrolled = enrollments?.find((e) => e.studentUid === uid);
           attempts.forEach((att) => {
-            fbAttempts.push({
-              id: `exam-att-${uid}-${att.examId}`,
-              studentUid: uid,
-              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
-              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
-              examTitle: att.examTitle || att.examId,
-              calculatedScore: att.calculatedScore,
-              maxScore: 30,
-              status: 'pending_review',
-              submittedAt: att.submittedAt,
-              studentAnswers: Object.entries(att.selectedAnswers || {}).map(([qId, ans]) => ({
+            const matchedExam = courseExams.find((ex) => ex.id === att.examId || ex.title === att.examTitle);
+            const examQuestions = matchedExam?.questions || [];
+            const secretKey = loadedKeys[att.examId] || (matchedExam ? loadedKeys[matchedExam.id] : undefined);
+
+            let calculatedScore = att.calculatedScore || 0;
+            let maxScore = att.maxScore || matchedExam?.maxScore || 30;
+            let studentAnswersDetail = att.studentAnswersDetail || [];
+
+            if (isStaff && examQuestions.length > 0 && att.selectedAnswers && Object.keys(att.selectedAnswers).length > 0) {
+              const graded = gradeAttemptWithAnswerKey(examQuestions, att.selectedAnswers, secretKey);
+              calculatedScore = graded.calculatedScore;
+              if (graded.maxScore > 0) maxScore = graded.maxScore;
+              studentAnswersDetail = graded.details;
+            } else if (studentAnswersDetail.length === 0) {
+              studentAnswersDetail = Object.entries(att.selectedAnswers || {}).map(([qId, ans]) => ({
                 qId,
                 questionText: `سؤال ${qId}`,
                 studentAnswer: ans,
                 correctAnswer: '',
                 points: 0,
                 maxPoints: 10,
-                isCorrect: true,
-              })),
+                isCorrect: false,
+              }));
+            }
+
+            fbAttempts.push({
+              id: `exam-att-${uid}-${att.examId}`,
+              examId: att.examId,
+              studentUid: uid,
+              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
+              examTitle: att.examTitle || matchedExam?.title || att.examId,
+              calculatedScore,
+              officialGrade: att.officialGrade,
+              maxScore,
+              status: att.status === 'approved' ? 'approved' : 'pending_review',
+              instructorRemarks: att.instructorRemarks,
+              submittedAt: att.submittedAt,
+              studentAnswers: studentAnswersDetail,
             });
           });
         });
-        if (fbAttempts.length > 0) {
-          setExamAttempts((prev) => {
-            const merged = [...prev];
-            fbAttempts.forEach((fb) => {
-              const existsIdx = merged.findIndex((a) => a.studentUid === fb.studentUid && a.examTitle === fb.examTitle);
-              if (existsIdx >= 0) {
-                merged[existsIdx] = { ...merged[existsIdx], calculatedScore: fb.calculatedScore, submittedAt: fb.submittedAt };
-              } else {
-                merged.push(fb);
-              }
-            });
-            return merged;
-          });
-        }
-      }
+        setExamAttempts(fbAttempts);
 
-      // دمج الدرجات العملية من Firebase
-      if (data.practicalGrades && Object.keys(data.practicalGrades).length > 0) {
-        setPracticalGrades((prev) => ({ ...prev, ...data.practicalGrades }));
+        setPracticalGrades(data.practicalGrades || {});
+        setIsCourseDataLoading(false);
+      },
+      () => {
+        if (!cancelled) setIsCourseDataLoading(false);
       }
-    }).catch(() => { });
+    );
 
-    // تحميل الدرجات العملية بشكل منفصل (أسرع)
-    fbLoadPracticalGrades(activeCourseId).then((grades) => {
-      if (Object.keys(grades).length > 0) {
-        setPracticalGrades((prev) => ({ ...prev, ...grades }));
-      }
-    }).catch(() => { });
-  }, [activeCourseId]);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [effectiveActiveCourseId, activeRole, userUid, resolvedCurriculum]);
 
   // استرجاع سجلات التدقيق السحابية من Firestore لمدير المنصة
   useEffect(() => {
@@ -325,7 +374,9 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
         version: updated.version,
         submittedAt: updated.submittedAt,
         revisionNotes: updated.revisionNotes || '',
-      }).catch(() => { });
+      })
+        .then(() => showSuccess('تم حفظ تقييم التكليف في السحابة بنجاح.'))
+        .catch(() => showError('تعذر حفظ تقييم التكليف في الخادم السحابي.'));
 
       // إرسال إشعار للطالب عند التصحيح أو طلب التعديل
       if (updated.status === 'graded') {
@@ -369,22 +420,34 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
         version: newSub.version,
         submittedAt: newSub.submittedAt,
         revisionNotes: newSub.revisionNotes || '',
-      }).catch(() => { });
+      }).catch(() => showError('تعذر مزامنة تسليم التكليف مع الخادم السحابي.'));
     }
   };
 
   // 3. اعتماد / تعديل درجة اختبار من قبل المدرس
   const handleUpdateExamAttempt = (updated: MockExamAttemptForInstructor) => {
     setExamAttempts((prev) => prev.map((a) => a.id === updated.id ? updated : a));
-    // حفظ تحديث درجة الاختبار في Firebase
-    if (updated.studentUid && activeCourseId) {
-      fbSaveExamAttempt(updated.studentUid, activeCourseId, {
-        examId: updated.examTitle || updated.id,
+    // حفظ تحديث درجة الاختبار في Firebase بالمعرف الحقيقي للاختبار
+    const targetCourseId = effectiveActiveCourseId || activeCourseId;
+    if (updated.studentUid && targetCourseId) {
+      const targetExamId = updated.examId || updated.examTitle || updated.id;
+      fbSaveExamAttempt(updated.studentUid, targetCourseId, {
+        examId: targetExamId,
+        examTitle: updated.examTitle,
+        studentName: updated.studentName,
+        studentUniversity: updated.university,
         selectedAnswers: {},
-        calculatedScore: updated.officialGrade ?? updated.calculatedScore ?? 0,
+        calculatedScore: updated.calculatedScore ?? 0,
+        officialGrade: updated.officialGrade ?? updated.calculatedScore ?? 0,
+        maxScore: updated.maxScore || 30,
+        status: updated.status || 'approved',
+        instructorRemarks: updated.instructorRemarks || '',
+        studentAnswersDetail: updated.studentAnswers,
         examSubmitted: true,
         submittedAt: updated.submittedAt || new Date().toISOString(),
-      }).catch(() => { });
+      })
+        .then(() => showSuccess('تم اعتماد الدرجة الرسمية للاختبار بنجاح.'))
+        .catch(() => showError('تعذر حفظ الدرجة الرسمية للاختبار في الخادم.'));
 
       sendNotification(
         updated.studentUid,
@@ -395,7 +458,7 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
     }
   };
 
-  // تسليم محاولة اختبار جديدة من قبل الطالب
+  // تسليم محاولة اختبار جديدة من قبل الطالب (الحفظ يتم عبر StudentDashboard)
   const handleSubmitExamAttempt = (newAtt: MockExamAttemptForInstructor) => {
     setExamAttempts((prev) => {
       const exists = prev.some(
@@ -408,19 +471,6 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
       }
       return [newAtt, ...prev];
     });
-
-    if (newAtt.studentUid && activeCourseId) {
-      fbSaveExamAttempt(newAtt.studentUid, activeCourseId, {
-        examId: newAtt.examTitle || newAtt.id,
-        examTitle: newAtt.examTitle,
-        studentName: newAtt.studentName,
-        studentUniversity: newAtt.university,
-        selectedAnswers: {},
-        calculatedScore: newAtt.officialGrade ?? newAtt.calculatedScore ?? 0,
-        examSubmitted: true,
-        submittedAt: newAtt.submittedAt || new Date().toISOString(),
-      }).catch(() => {});
-    }
   };
 
   // 4. تعديل المنهج والدروس لكل كورس على حدة
@@ -443,7 +493,9 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
     }));
     // حفظ الدرجة العملية في Firebase
     if (activeCourseId) {
-      fbSavePracticalGrade(studentId, activeCourseId, score, notes, initialName || 'المدرس الأكاديمي').catch(() => { });
+      fbSavePracticalGrade(studentId, activeCourseId, score, notes, initialName || 'المدرس الأكاديمي')
+        .then(() => showSuccess('تم حفظ الدرجة العملية بنجاح.'))
+        .catch(() => showError('تعذر حفظ الدرجة العملية في الخادم السحابي.'));
     }
   };
 
@@ -581,24 +633,35 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
   };
 
   return (
-    <div style={{ minHeight: '88vh', background: 'var(--bg-main)', padding: '2rem 0 4rem' }}>
-      <div className="container">
-
-        {/* شريط رأس لوحة التحكم الأكاديمية */}
-        <div className="card lms-dashboard-header" style={{ marginBottom: '2rem', borderTop: '4px solid var(--primary-600)' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg-main)' }}>
+      {/* شريط رأس لوحة التحكم الأكاديمية الثابت أعلى المنصة */}
+      <header className="lms-sticky-topbar">
+        <div className="container lms-dashboard-header">
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.2rem', flexWrap: 'wrap' }}>
               <span className={`badge ${activeRole === 'admin' ? 'badge-gold' : activeRole === 'instructor' ? 'badge-emerald' : 'badge-primary'}`}>
                 {activeRole === 'admin' ? '🛡️ لوحة تحكم المدير العام' : activeRole === 'instructor' ? '👨‍🏫 لوحة تحكم المدرس الأكاديمي' : '👨‍🎓 لوحة تحكم الطالب'}
               </span>
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>نظام أسيرا الأكاديمي (LMS Engine)</span>
+              <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>نظام أسيرا الأكاديمي (LMS Engine)</span>
             </div>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 900, color: 'var(--text-main)', margin: 0 }}>
+            <h1 style={{ fontSize: '1.35rem', fontWeight: 900, color: 'var(--text-main)', margin: 0 }}>
               {activeRole === 'admin' ? 'الإدارة الأكاديمية والعمليات' : activeRole === 'instructor' ? (initialName ? `المشرف: ${initialName}` : 'لوحة المشرف الأكاديمي') : `مرحباً بك، ${initialName}`}
             </h1>
           </div>
 
           <div className="lms-dashboard-header-actions">
+            {userUid && <NotificationBell userUid={userUid} />}
+            {toggleTheme && (
+              <button
+                onClick={toggleTheme}
+                className="btn btn-ghost"
+                style={{ padding: '0.45rem', borderRadius: 'var(--radius-full)' }}
+                title={isDark ? 'تفعيل الوضع النهاري' : 'تفعيل الوضع الليلي'}
+                id="lms-theme-toggle-btn"
+              >
+                {isDark ? <Sun size={18} color="#f59e0b" /> : <Moon size={18} color="#475569" />}
+              </button>
+            )}
             {onOpenProfile && (
               <button onClick={onOpenProfile} className="btn btn-outline" style={{ fontSize: '0.85rem' }}>
                 <UserCircle2 size={15} />
@@ -615,6 +678,9 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
             </button>
           </div>
         </div>
+      </header>
+
+      <div className="container" style={{ paddingTop: '1.75rem', paddingBottom: '4rem' }}>
 
         {/* شريط تبديل الأدوار الإداري مخصص للمدير فقط لاستعراض واجهات المنصة */}
         {initialRole === 'admin' && (
@@ -674,7 +740,16 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
           </div>
         )}
 
-        {/* عرض اللوحة المناسبة حسب الدور النشط */}
+        {/* عرض اللوحة المناسبة حسب الدور النشط مع تحميل كسول */}
+        <Suspense
+          fallback={
+            <div className="card" style={{ textAlign: 'center', padding: '4rem 1.5rem' }}>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.95rem', margin: 0 }}>
+                جاري تحميل لوحة التحكم الأكاديمية...
+              </p>
+            </div>
+          }
+        >
         {activeRole === 'student' && (() => {
           const currentStudentUid = userUid || 'student-current';
           const studentApprovedEnrollments = (enrollments || []).filter(
@@ -690,76 +765,97 @@ export const LmsDashboardPreview: React.FC<LmsDashboardPreviewProps> = ({
             : courses;
 
           return (
-            <StudentDashboard
-              courses={studentEnrolledCourses}
-              pendingEnrollments={studentPendingEnrollments}
-              activeCourseId={selectedCourseId || courses[0]?.id || ''}
-              onSelectCourseId={(id) => setSelectedCourseId(id)}
-              studentName={initialName}
-              studentUid={currentStudentUid}
-              submissions={submissions}
-              onSubmitAssignment={handleSubmitAssignment}
-              examAttempts={examAttempts}
-              onSubmitExamAttempt={handleSubmitExamAttempt}
-              curriculum={currentCurriculum}
-              practicalGrades={practicalGrades}
-              certRequests={certRequests}
-              onRequestCertificate={handleRequestCertificate}
-              onNavigateTab={onNavigateTab || onBackToPortal}
-              onLogAudit={appendAuditLog}
-            />
+            <ErrorBoundary
+              fallbackTitle="حدث خطأ في لوحة تحكم الطالب"
+              onBackToHome={onBackToPortal}
+            >
+              <StudentDashboard
+                courses={studentEnrolledCourses}
+                pendingEnrollments={studentPendingEnrollments}
+                activeCourseId={selectedCourseId || studentEnrolledCourses[0]?.id || ''}
+                onSelectCourseId={(id) => setSelectedCourseId(id)}
+                studentName={initialName}
+                studentUid={currentStudentUid}
+                isDataLoading={Boolean(isDataLoading || isCourseDataLoading)}
+                submissions={submissions}
+                onSubmitAssignment={handleSubmitAssignment}
+                examAttempts={examAttempts}
+                onSubmitExamAttempt={handleSubmitExamAttempt}
+                curriculum={resolvedCurriculum}
+                practicalGrades={practicalGrades}
+                certRequests={certRequests}
+                onRequestCertificate={handleRequestCertificate}
+                onNavigateTab={onNavigateTab || onBackToPortal}
+                onLogAudit={appendAuditLog}
+              />
+            </ErrorBoundary>
           );
         })()}
 
         {activeRole === 'instructor' && (
-          <InstructorDashboard
-            courses={courses}
-            activeCourseId={selectedCourseId || undefined}
-            onSelectCourseId={(id) => setSelectedCourseId(id || null)}
-            onAddCourse={onAddCourse}
-            onUpdateCourse={onUpdateCourse}
-            onDeleteCourse={onDeleteCourse}
-            onAddResearch={onAddResearch}
-            submissions={submissions}
-            onUpdateSubmission={handleUpdateSubmission}
-            examAttempts={examAttempts}
-            onUpdateExamAttempt={handleUpdateExamAttempt}
-            curriculum={currentCurriculum}
-            onUpdateCurriculum={handleUpdateCurriculum}
-            practicalGrades={practicalGrades}
-            onUpdatePracticalGrade={handleUpdatePracticalGrade}
-            enrollments={enrollments}
-            onApproveEnrollment={handleApproveEnrollment}
-            onRejectEnrollment={handleRejectEnrollment}
-            onArchiveEnrollment={handleArchiveEnrollment}
-            onDeleteEnrollment={handleDeleteEnrollment}
-            onArchiveAllProcessed={handleArchiveAllProcessed}
-            onLogAudit={appendAuditLog}
-          />
+          <ErrorBoundary
+            fallbackTitle="حدث خطأ في لوحة تحكم المدرس"
+            onBackToHome={onBackToPortal}
+          >
+            <InstructorDashboard
+              courses={courses}
+              activeCourseId={selectedCourseId || undefined}
+              onSelectCourseId={(id) => setSelectedCourseId(id || null)}
+              onAddCourse={onAddCourse}
+              onUpdateCourse={onUpdateCourse}
+              onDeleteCourse={onDeleteCourse}
+              onAddResearch={onAddResearch}
+              isDataLoading={Boolean(isDataLoading || isCourseDataLoading)}
+              submissions={submissions}
+              onUpdateSubmission={handleUpdateSubmission}
+              examAttempts={examAttempts}
+              onUpdateExamAttempt={handleUpdateExamAttempt}
+              curriculum={resolvedCurriculum}
+              onUpdateCurriculum={handleUpdateCurriculum}
+              practicalGrades={practicalGrades}
+              onUpdatePracticalGrade={handleUpdatePracticalGrade}
+              completedLessonsMap={completedLessonsMap}
+              answerKeysMap={answerKeysMap}
+              enrollments={enrollments}
+              onApproveEnrollment={handleApproveEnrollment}
+              onRejectEnrollment={handleRejectEnrollment}
+              onArchiveEnrollment={handleArchiveEnrollment}
+              onDeleteEnrollment={handleDeleteEnrollment}
+              onArchiveAllProcessed={handleArchiveAllProcessed}
+              onLogAudit={appendAuditLog}
+            />
+          </ErrorBoundary>
         )}
 
         {activeRole === 'admin' && (
-          <AdminDashboard
-            enrollments={enrollments}
-            onApproveEnrollment={handleApproveEnrollment}
-            onRejectEnrollment={handleRejectEnrollment}
-            onArchiveEnrollment={handleArchiveEnrollment}
-            onDeleteEnrollment={handleDeleteEnrollment}
-            onArchiveAllProcessed={handleArchiveAllProcessed}
-            certRequests={certRequests}
-            onUpdateCertificate={handleUpdateCertificate}
-            onIssueCertificate={handleIssueCertificate}
-            usersList={propUsersList}
-            onUpdateUserRole={onUpdateUserRole}
-            onToggleUserStatus={onToggleUserStatus}
-            researches={_researches}
-            onAddResearch={onAddResearch}
-            onUpdateResearch={onUpdateResearch}
-            onDeleteResearch={onDeleteResearch}
-            auditLogs={auditLogs}
-            onLogAudit={appendAuditLog}
-          />
+          <ErrorBoundary
+            fallbackTitle="حدث خطأ في لوحة تحكم المدير العام"
+            onBackToHome={onBackToPortal}
+          >
+            <AdminDashboard
+              isDataLoading={isDataLoading}
+              enrollments={enrollments}
+              onApproveEnrollment={handleApproveEnrollment}
+              onRejectEnrollment={handleRejectEnrollment}
+              onArchiveEnrollment={handleArchiveEnrollment}
+              onDeleteEnrollment={handleDeleteEnrollment}
+              onArchiveAllProcessed={handleArchiveAllProcessed}
+              certRequests={certRequests}
+              onUpdateCertificate={handleUpdateCertificate}
+              onIssueCertificate={handleIssueCertificate}
+              usersList={propUsersList}
+              onUpdateUserRole={onUpdateUserRole}
+              onToggleUserStatus={onToggleUserStatus}
+              researches={_researches}
+              onAddResearch={onAddResearch}
+              onUpdateResearch={onUpdateResearch}
+              onDeleteResearch={onDeleteResearch}
+              auditLogs={auditLogs}
+              onLogAudit={appendAuditLog}
+            />
+          </ErrorBoundary>
         )}
+        </Suspense>
 
       </div>
     </div>

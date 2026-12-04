@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserCircle2, Save, KeyRound, Mail, Building2, GraduationCap, BookOpen, CheckCircle2, AlertCircle, X } from 'lucide-react';
 import { auth, db } from '../services/firebaseConfig';
-import { updateProfile, sendPasswordResetEmail } from 'firebase/auth';
+import { updateProfile, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import { UserRole } from '../types';
 
@@ -31,6 +31,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [academicLevel, setAcademicLevel] = useState('طالب / باحث');
   const [saving, setSaving] = useState(false);
   const [resetSending, setResetSending] = useState(false);
+  const [verifySending, setVerifySending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   useEffect(() => {
@@ -159,6 +160,31 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     }
   };
 
+  const handleSendVerification = async () => {
+    if (!auth.currentUser) {
+      setFeedback({ type: 'error', message: 'يرجى تسجيل الدخول أولاً لإرسال رابط التفعيل.' });
+      return;
+    }
+    setVerifySending(true);
+    setFeedback(null);
+    try {
+      await sendEmailVerification(auth.currentUser);
+      setFeedback({
+        type: 'success',
+        message: `تم إرسال رابط تأكيد البريد الإلكتروني إلى (${currentUser.email}). يرجى فحص صندوق الوارد.`,
+      });
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'تعذر إرسال رابط تأكيد البريد الإلكتروني حالياً. يرجى المحاولة بعد قليل.',
+      });
+    } finally {
+      setVerifySending(false);
+    }
+  };
+
+  const isEmailVerified = Boolean(auth.currentUser?.emailVerified);
+
   return (
     <div className="modal-overlay" style={{ zIndex: 1200 }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal-content" style={{ maxWidth: 'min(560px, 95vw)', width: '95%', padding: '2rem' }}>
@@ -284,6 +310,38 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 <option value="باحث وأكاديمي">باحث وأكاديمي</option>
               </select>
             </div>
+          </div>
+
+          {/* حالة توثيق البريد الإلكتروني (M-03) */}
+          <div
+            style={{
+              padding: '0.7rem 0.9rem',
+              borderRadius: 'var(--radius-md)',
+              background: isEmailVerified ? 'var(--success-box-bg)' : 'var(--warning-box-bg)',
+              border: `1px solid ${isEmailVerified ? 'var(--success-box-border)' : 'var(--warning-box-border)'}`,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+              fontSize: '0.83rem',
+            }}
+          >
+            <span style={{ color: isEmailVerified ? 'var(--success-box-text)' : 'var(--warning-box-text)', fontWeight: 700 }}>
+              {isEmailVerified ? '✓ البريد الإلكتروني موثق ومفعّل' : '⚠️ البريد الإلكتروني غير موثق بعد'}
+            </span>
+            {!isEmailVerified && (
+              <button
+                type="button"
+                onClick={handleSendVerification}
+                disabled={verifySending}
+                className="btn btn-outline"
+                style={{ fontSize: '0.78rem', padding: '0.3rem 0.7rem' }}
+              >
+                <Mail size={13} />
+                <span>{verifySending ? 'جاري الإرسال...' : 'إرسال رابط التفعيل'}</span>
+              </button>
+            )}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>

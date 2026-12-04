@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Course, CourseStatus } from '../types';
 import { BookOpen, Plus, X, Upload, Image, Award, CheckCircle } from 'lucide-react';
+import { useToast } from '../contexts/ToastContext';
 
 interface AddCourseModalProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
   onClose,
   onAddCourse,
 }) => {
+  const { showWarning } = useToast();
   const [title, setTitle] = useState('');
   const [code, setCode] = useState('RES-');
   const [summary, setSummary] = useState('');
@@ -31,7 +33,7 @@ export const AddCourseModal: React.FC<AddCourseModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
-        alert('حجم الصورة كبير جداً، يرجى اختيار صورة حجمها أقل من 5 ميغابايت');
+        showWarning('حجم الصورة كبير جداً، يرجى اختيار صورة حجمها أقل من 5 ميغابايت');
         return;
       }
       setFileName(file.name);

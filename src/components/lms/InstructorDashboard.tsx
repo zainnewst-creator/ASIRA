@@ -1,13 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  CheckCircle2, 
-  ExternalLink, 
-  Edit3, 
-  FileText, 
-  Layers, 
-  Plus, 
-  Save, 
-  RotateCcw, 
+import {
+  CheckCircle2,
+  ExternalLink,
+  Edit3,
+  FileText,
+  Layers,
+  Plus,
+  Save,
+  RotateCcw,
   GraduationCap,
   Eye,
   PlayCircle,
@@ -22,9 +22,10 @@ import {
   Archive,
   Check,
   X,
-  Download
+  Download,
+  Loader2
 } from 'lucide-react';
-import { 
+import {
   INITIAL_COURSES,
   INITIAL_CURRICULUM,
   MockStudentSubmission,
@@ -41,9 +42,15 @@ import { AddCourseModal } from '../AddCourseModal';
 import { AddResearchModal } from '../AddResearchModal';
 import { EditCourseModal } from '../EditCourseModal';
 import { AudioLessonPlayer } from './AudioLessonPlayer';
+import { ConfirmModal } from '../ConfirmModal';
+import { Pagination } from '../Pagination';
+import { useToast } from '../../contexts/ToastContext';
 import { sanitizeUrl, extractYoutubeId } from '../../utils/security';
 import {
   loadAllStudentDataForCourse,
+  saveExamAnswerKey,
+  loadCourseExamAnswerKeys,
+  gradeAttemptWithAnswerKey,
   saveSubmission as fbSaveSubmission,
   saveExamAttempt as fbSaveExamAttempt,
   savePracticalGrade as fbSavePracticalGrade,
@@ -52,6 +59,7 @@ import {
 export interface InstructorDashboardProps {
   courses?: Course[];
   activeCourseId?: string;
+  isDataLoading?: boolean;
   onSelectCourseId?: (courseId: string) => void;
   onAddCourse?: (newCourse: Course) => void;
   onUpdateCourse?: (updatedCourse: Course) => void;
@@ -65,6 +73,8 @@ export interface InstructorDashboardProps {
   onUpdateCurriculum?: (updated: MockCourseCurriculum) => void;
   practicalGrades?: Record<string, { score: number; notes: string }>;
   onUpdatePracticalGrade?: (studentId: string, score: number, notes: string) => void;
+  completedLessonsMap?: Record<string, string[]>;
+  answerKeysMap?: Record<string, Record<string, number>>;
   enrollments?: MockPendingEnrollment[];
   onApproveEnrollment?: (id: string) => void;
   onRejectEnrollment?: (id: string) => void;
@@ -77,6 +87,7 @@ export interface InstructorDashboardProps {
 export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   courses = INITIAL_COURSES,
   activeCourseId: propActiveCourseId,
+  isDataLoading = false,
   onSelectCourseId,
   onAddCourse,
   onUpdateCourse,
@@ -90,6 +101,8 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   onUpdateCurriculum,
   practicalGrades: propPracticalGrades,
   onUpdatePracticalGrade,
+  completedLessonsMap: propCompletedLessonsMap,
+  answerKeysMap: propAnswerKeysMap,
   enrollments = [],
   onApproveEnrollment,
   onRejectEnrollment,
@@ -98,8 +111,22 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   onArchiveAllProcessed,
   onLogAudit,
 }) => {
+  const { showSuccess, showError, showWarning } = useToast();
   const [activeTab, setActiveTab] = useState<'curriculum' | 'exams' | 'assignments' | 'practical' | 'progress' | 'enrollments'>('curriculum');
   const [enrollFilter, setEnrollFilter] = useState<'active' | 'pending' | 'approved' | 'rejected' | 'archived' | 'all'>('active');
+  const [courseEnrollSearch, setCourseEnrollSearch] = useState('');
+  const INSTRUCTOR_PAGE_SIZE = 12;
+  const [subPage, setSubPage] = useState(1);
+  const [examPage, setExamPage] = useState(1);
+  const [enrollPage, setEnrollPage] = useState(1);
+  const [confirmState, setConfirmState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    variant?: 'danger' | 'warning';
+    onConfirm: () => void;
+  }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(() => {
     if (propActiveCourseId && courses.some((c) => c.id === propActiveCourseId)) {
       return propActiveCourseId;
@@ -130,20 +157,27 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   );
 
   const filteredCourseEnrollments = courseEnrollments.filter((enr) => {
-    if (enrollFilter === 'active') return enr.status !== 'archived';
-    if (enrollFilter === 'pending') return enr.status === 'pending';
-    if (enrollFilter === 'approved') return enr.status === 'approved';
-    if (enrollFilter === 'rejected') return enr.status === 'rejected';
-    if (enrollFilter === 'archived') return enr.status === 'archived';
-    return true;
+    const matchesStatus =
+      enrollFilter === 'active'
+        ? enr.status !== 'archived'
+        : enrollFilter === 'all'
+        ? true
+        : enr.status === enrollFilter;
+    const q = courseEnrollSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (enr.studentName || '').toLowerCase().includes(q) ||
+      (enr.studentEmail || '').toLowerCase().includes(q) ||
+      (enr.university || '').toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
   });
 
   // دمج التكليفات القادمة من Props والتسليمات المحملة محلياً أو من Firebase
   const [localSubmissions, setLocalSubmissions] = useState<MockStudentSubmission[]>([]);
   const submissions = React.useMemo(() => {
     const map = new Map<string, MockStudentSubmission>();
-    (propSubmissions || []).forEach((s) => map.set(s.id || `${s.studentUid}_${s.assignmentTitle}`, s));
     localSubmissions.forEach((s) => map.set(s.id || `${s.studentUid}_${s.assignmentTitle}`, s));
+    (propSubmissions || []).forEach((s) => map.set(s.id || `${s.studentUid}_${s.assignmentTitle}`, s));
     return Array.from(map.values());
   }, [propSubmissions, localSubmissions]);
 
@@ -175,8 +209,8 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   const [localExamAttempts, setLocalExamAttempts] = useState<MockExamAttemptForInstructor[]>([]);
   const examAttempts = React.useMemo(() => {
     const map = new Map<string, MockExamAttemptForInstructor>();
-    (propExamAttempts || []).forEach((a) => map.set(a.id || `${a.studentUid}_${a.examTitle}`, a));
     localExamAttempts.forEach((a) => map.set(a.id || `${a.studentUid}_${a.examTitle}`, a));
+    (propExamAttempts || []).forEach((a) => map.set(a.id || `${a.studentUid}_${a.examTitle}`, a));
     return Array.from(map.values());
   }, [propExamAttempts, localExamAttempts]);
 
@@ -214,7 +248,7 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   });
 
   const filteredExamAttempts = courseExamAttempts.filter((att) => {
-    const matchesStatus = examFilter === 'all' || 
+    const matchesStatus = examFilter === 'all' ||
       (examFilter === 'approved' ? att.status === 'approved' : att.status !== 'approved');
     const matchesSearch = att.studentName.toLowerCase().includes(examSearch.toLowerCase()) ||
       att.university.toLowerCase().includes(examSearch.toLowerCase()) ||
@@ -242,22 +276,42 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
   // حالة معاينة الدرس
   const [previewLesson, setPreviewLesson] = useState<MockLessonItem | null>(null);
 
-  // الدرجات العملية
+  // الدرجات العملية وتقدم الدروس ومفاتيح الاختبارات المحمية
   const [localPracticalGrades, setLocalPracticalGrades] = useState<Record<string, { score: number; notes: string }>>({});
   const practicalGrades = propPracticalGrades || localPracticalGrades;
+  const [localCompletedLessonsMap, setLocalCompletedLessonsMap] = useState<Record<string, string[]>>({});
+  const completedLessonsMap = propCompletedLessonsMap && Object.keys(propCompletedLessonsMap).length > 0
+    ? propCompletedLessonsMap
+    : localCompletedLessonsMap;
+  const [localAnswerKeysMap, setLocalAnswerKeysMap] = useState<Record<string, Record<string, number>>>({});
+  const answerKeysMap = propAnswerKeysMap && Object.keys(propAnswerKeysMap).length > 0
+    ? propAnswerKeysMap
+    : localAnswerKeysMap;
   const [selectedPracticalStudent, setSelectedPracticalStudent] = useState<{ id: string; name: string; score: number; notes: string } | null>(null);
   const [isAddPracticalModalOpen, setIsAddPracticalModalOpen] = useState(false);
   const [newPracticalStudentUid, setNewPracticalStudentUid] = useState('');
   const [newPracticalScore, setNewPracticalScore] = useState(40);
   const [newPracticalNotes, setNewPracticalNotes] = useState('أداء متميز في الاختبار العملي الحضوري');
 
-  // تحميل بيانات الطلاب من Firebase عند اختيار كورس
+  // تحميل بيانات الطلاب ومفاتيح الاختبارات من Firebase عند اختيار كورس
   useEffect(() => {
     if (!currentCourse?.id) return;
     const courseId = currentCourse.id;
+    const courseExams = (curriculum.modules || []).flatMap((m) => m.exams || []);
 
-    // تحميل كل بيانات الطلاب
-    loadAllStudentDataForCourse(courseId).then((data) => {
+    Promise.all([
+      loadAllStudentDataForCourse(courseId),
+      courseExams.length > 0
+        ? loadCourseExamAnswerKeys(courseId, courseExams.map((e) => e.id))
+        : Promise.resolve({} as Record<string, Record<string, number>>),
+    ]).then(([data, keys]) => {
+      if (Object.keys(keys).length > 0) {
+        setLocalAnswerKeysMap(keys);
+      }
+      if (data.completedLessons) {
+        setLocalCompletedLessonsMap(data.completedLessons);
+      }
+
       // دمج التسليمات
       if (data.submissions && Object.keys(data.submissions).length > 0) {
         const fbSubs: MockStudentSubmission[] = [];
@@ -282,56 +336,60 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           });
         });
         if (fbSubs.length > 0) {
-          setLocalSubmissions((prev) => {
-            const merged = [...prev];
-            fbSubs.forEach((fb) => {
-              if (!merged.some((s) => s.studentUid === fb.studentUid && s.assignmentTitle === fb.assignmentTitle)) {
-                merged.push(fb);
-              }
-            });
-            return merged;
-          });
+          setLocalSubmissions(fbSubs);
         }
       }
 
-      // دمج محاولات الاختبار
+      // دمج محاولات الاختبار مع التصحيح الآلي داخل متصفح المدرس
       if (data.examAttempts && Object.keys(data.examAttempts).length > 0) {
         const fbAtts: MockExamAttemptForInstructor[] = [];
         Object.entries(data.examAttempts).forEach(([uid, attempts]) => {
           const enrolled = enrollments?.find((e) => e.studentUid === uid);
           attempts.forEach((att) => {
-            fbAtts.push({
-              id: `exam-att-${uid}-${att.examId}`,
-              studentUid: uid,
-              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
-              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
-              examTitle: att.examTitle || att.examId,
-              calculatedScore: att.calculatedScore,
-              maxScore: 30,
-              status: 'pending_review',
-              submittedAt: att.submittedAt,
-              studentAnswers: Object.entries(att.selectedAnswers || {}).map(([qId, ans]) => ({
+            const matchedExam = courseExams.find((ex) => ex.id === att.examId || ex.title === att.examTitle);
+            const examQuestions = matchedExam?.questions || [];
+            const secretKey = keys[att.examId] || (matchedExam ? keys[matchedExam.id] : undefined);
+
+            let calculatedScore = att.calculatedScore || 0;
+            let maxScore = att.maxScore || matchedExam?.maxScore || 30;
+            let studentAnswersDetail = att.studentAnswersDetail || [];
+
+            if (examQuestions.length > 0 && att.selectedAnswers && Object.keys(att.selectedAnswers).length > 0) {
+              const graded = gradeAttemptWithAnswerKey(examQuestions, att.selectedAnswers, secretKey);
+              calculatedScore = graded.calculatedScore;
+              if (graded.maxScore > 0) maxScore = graded.maxScore;
+              studentAnswersDetail = graded.details;
+            } else if (studentAnswersDetail.length === 0) {
+              studentAnswersDetail = Object.entries(att.selectedAnswers || {}).map(([qId, ans]) => ({
                 qId,
                 questionText: `سؤال ${qId}`,
                 studentAnswer: ans,
                 correctAnswer: '',
                 points: 0,
                 maxPoints: 10,
-                isCorrect: true,
-              })),
+                isCorrect: false,
+              }));
+            }
+
+            fbAtts.push({
+              id: `exam-att-${uid}-${att.examId}`,
+              examId: att.examId,
+              studentUid: uid,
+              studentName: att.studentName || enrolled?.studentName || `طالب (${uid.slice(0, 6)})`,
+              university: att.studentUniversity || enrolled?.university || 'باحث أكاديمي',
+              examTitle: att.examTitle || matchedExam?.title || att.examId,
+              calculatedScore,
+              officialGrade: att.officialGrade,
+              maxScore,
+              status: att.status === 'approved' ? 'approved' : 'pending_review',
+              instructorRemarks: att.instructorRemarks,
+              submittedAt: att.submittedAt,
+              studentAnswers: studentAnswersDetail,
             });
           });
         });
         if (fbAtts.length > 0) {
-          setLocalExamAttempts((prev) => {
-            const merged = [...prev];
-            fbAtts.forEach((fb) => {
-              if (!merged.some((a) => a.studentUid === fb.studentUid && a.examTitle === fb.examTitle)) {
-                merged.push(fb);
-              }
-            });
-            return merged;
-          });
+          setLocalExamAttempts(fbAtts);
         }
       }
 
@@ -339,7 +397,9 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       if (data.practicalGrades && Object.keys(data.practicalGrades).length > 0) {
         setLocalPracticalGrades((prev) => ({ ...prev, ...data.practicalGrades }));
       }
-    }).catch(() => {});
+    }).catch(() => {
+      showError('تعذر تحديث بيانات الطلاب من الخادم في الوقت الحالي.');
+    });
   }, [currentCourse?.id]);
 
   // نافذة إضافة درس
@@ -399,30 +459,31 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       revisionNotes: requestRevisionToggle ? revisionNotesInput : undefined,
     };
 
+    setLocalSubmissions((prev) => prev.map((sub) => sub.id === updatedSub.id ? updatedSub : sub));
     if (onUpdateSubmission) {
       onUpdateSubmission(updatedSub);
     } else {
-      setLocalSubmissions((prev) => prev.map((sub) => sub.id === updatedSub.id ? updatedSub : sub));
-    }
-
-    // حفظ تحديث التكليف في Firebase
-    if (updatedSub.studentUid && currentCourse?.id) {
-      fbSaveSubmission(updatedSub.studentUid, currentCourse.id, {
-        assignmentId: updatedSub.id,
-        assignmentTitle: updatedSub.assignmentTitle,
-        driveFileUrl: updatedSub.driveFileUrl,
-        status: updatedSub.status,
-        grade: updatedSub.grade ?? null,
-        maxScore: updatedSub.maxScore,
-        instructorFeedback: updatedSub.instructorFeedback || '',
-        version: updatedSub.version,
-        submittedAt: updatedSub.submittedAt,
-        revisionNotes: updatedSub.revisionNotes || '',
-      }).catch(() => {});
+      // حفظ تحديث التكليف في Firebase عند التشغيل المستقل
+      if (updatedSub.studentUid && currentCourse?.id) {
+        fbSaveSubmission(updatedSub.studentUid, currentCourse.id, {
+          assignmentId: updatedSub.id,
+          assignmentTitle: updatedSub.assignmentTitle,
+          driveFileUrl: updatedSub.driveFileUrl,
+          status: updatedSub.status,
+          grade: updatedSub.grade ?? null,
+          maxScore: updatedSub.maxScore,
+          instructorFeedback: updatedSub.instructorFeedback || '',
+          version: updatedSub.version,
+          submittedAt: updatedSub.submittedAt,
+          revisionNotes: updatedSub.revisionNotes || '',
+        })
+          .then(() => showSuccess('تم حفظ تقييم التكليف بنجاح.'))
+          .catch(() => showError('تعذر حفظ تقييم التكليف في الخادم السحابي.'));
+      }
     }
 
     if (onLogAudit) {
-      const details = requestRevisionToggle 
+      const details = requestRevisionToggle
         ? `طلب إعادة تسليم وتعديل من الطالب (${selectedSubmission.studentName}): ${revisionNotesInput}`
         : `رصد وتعديل درجة التكليف للطالب (${selectedSubmission.studentName}): ${gradeInput}/${selectedSubmission.maxScore} مع الملاحظات الأكاديمية`;
       onLogAudit(requestRevisionToggle ? 'طلب إعادة تسليم تكليف' : 'رصد/تعديل درجة تكليف', details);
@@ -442,21 +503,29 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       instructorRemarks: overrideReasonInput || selectedAttempt.instructorRemarks,
     };
 
+    setLocalExamAttempts((prev) => prev.map((att) => att.id === updatedAtt.id ? updatedAtt : att));
     if (onUpdateExamAttempt) {
       onUpdateExamAttempt(updatedAtt);
     } else {
-      setLocalExamAttempts((prev) => prev.map((att) => att.id === updatedAtt.id ? updatedAtt : att));
-    }
-
-    // حفظ تحديث درجة الاختبار في Firebase
-    if (updatedAtt.studentUid && currentCourse?.id) {
-      fbSaveExamAttempt(updatedAtt.studentUid, currentCourse.id, {
-        examId: updatedAtt.examTitle || updatedAtt.id,
-        selectedAnswers: {},
-        calculatedScore: updatedAtt.officialGrade ?? updatedAtt.calculatedScore ?? 0,
-        examSubmitted: true,
-        submittedAt: updatedAtt.submittedAt || new Date().toISOString(),
-      }).catch(() => {});
+      // حفظ تحديث درجة الاختبار في Firebase عند التشغيل المستقل
+      if (updatedAtt.studentUid && currentCourse?.id) {
+        fbSaveExamAttempt(updatedAtt.studentUid, currentCourse.id, {
+          examId: updatedAtt.examId || updatedAtt.examTitle || updatedAtt.id,
+          examTitle: updatedAtt.examTitle,
+          studentName: updatedAtt.studentName,
+          studentUniversity: updatedAtt.university,
+          calculatedScore: updatedAtt.calculatedScore ?? 0,
+          officialGrade: updatedAtt.officialGrade ?? updatedAtt.calculatedScore ?? 0,
+          maxScore: updatedAtt.maxScore || 30,
+          status: 'approved',
+          instructorRemarks: updatedAtt.instructorRemarks || '',
+          studentAnswersDetail: updatedAtt.studentAnswers,
+          examSubmitted: true,
+          submittedAt: updatedAtt.submittedAt || new Date().toISOString(),
+        })
+          .then(() => showSuccess('تم اعتماد الدرجة الرسمية للاختبار بنجاح.'))
+          .catch(() => showError('تعذر حفظ الدرجة الرسمية للاختبار في الخادم.'));
+      }
     }
 
     if (onLogAudit) {
@@ -511,12 +580,12 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       ...curriculum,
       modules: (curriculum.modules || []).map((m) =>
         m.id === moduleToEdit.id
-          ? { 
-              ...m, 
-              title: editModuleTitle.trim(), 
-              description: editModuleDesc.trim() || undefined,
-              status: editModuleStatus
-            }
+          ? {
+            ...m,
+            title: editModuleTitle.trim(),
+            description: editModuleDesc.trim() || undefined,
+            status: editModuleStatus
+          }
           : m
       ),
     };
@@ -534,19 +603,26 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
   // 3. حذف مديول بالكامل
   const handleDeleteModule = (modId: string, modTitle: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف الوحدة: "${modTitle}" وجميع محتوياتها من محاضرات وتكليفات؟`)) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف الوحدة الدراسية',
+      message: `هل أنت متأكد من حذف الوحدة: "${modTitle}" وجميع محتوياتها من محاضرات وتكليفات واختبارات؟`,
+      confirmLabel: 'حذف الوحدة',
+      variant: 'danger',
+      onConfirm: () => {
+        const updatedCurriculum: MockCourseCurriculum = {
+          ...curriculum,
+          modules: (curriculum.modules || []).filter((m) => m.id !== modId),
+        };
 
-    const updatedCurriculum: MockCourseCurriculum = {
-      ...curriculum,
-      modules: (curriculum.modules || []).filter((m) => m.id !== modId),
-    };
+        if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
+        else setLocalCurriculum(updatedCurriculum);
 
-    if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
-    else setLocalCurriculum(updatedCurriculum);
-
-    if (onLogAudit) {
-      onLogAudit('حذف مديول دراسي', `تم حذف الوحدة "${modTitle}"`);
-    }
+        if (onLogAudit) {
+          onLogAudit('حذف مديول دراسي', `تم حذف الوحدة "${modTitle}"`);
+        }
+      },
+    });
   };
 
   // 4. إضافة درس جديد لمديول محدد
@@ -607,23 +683,30 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
   // 5. حذف درس من مديول
   const handleDeleteLesson = (modId: string, lesId: string, lesTitle: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف الدرس: "${lesTitle}"؟`)) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف الدرس',
+      message: `هل أنت متأكد من حذف الدرس: "${lesTitle}"؟`,
+      confirmLabel: 'حذف الدرس',
+      variant: 'danger',
+      onConfirm: () => {
+        const updatedCurriculum: MockCourseCurriculum = {
+          ...curriculum,
+          modules: (curriculum.modules || []).map((m) =>
+            m.id === modId
+              ? { ...m, lessons: (m.lessons || []).filter((l) => l.id !== lesId) }
+              : m
+          ),
+        };
 
-    const updatedCurriculum: MockCourseCurriculum = {
-      ...curriculum,
-      modules: (curriculum.modules || []).map((m) =>
-        m.id === modId
-          ? { ...m, lessons: (m.lessons || []).filter((l) => l.id !== lesId) }
-          : m
-      ),
-    };
+        if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
+        else setLocalCurriculum(updatedCurriculum);
 
-    if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
-    else setLocalCurriculum(updatedCurriculum);
-
-    if (onLogAudit) {
-      onLogAudit('حذف درس', `تم حذف الدرس "${lesTitle}" من كورس ${currentCourse?.code}`);
-    }
+        if (onLogAudit) {
+          onLogAudit('حذف درس', `تم حذف الدرس "${lesTitle}" من كورس ${currentCourse?.code}`);
+        }
+      },
+    });
   };
 
   // 6. إضافة تكليف جديد لمديول محدد
@@ -678,29 +761,36 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
   // 7. حذف تكليف من مديول
   const handleDeleteAssignment = (modId: string, asgId: string, asgTitle: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف التكليف: "${asgTitle}"؟`)) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف التكليف',
+      message: `هل أنت متأكد من حذف التكليف: "${asgTitle}"؟`,
+      confirmLabel: 'حذف التكليف',
+      variant: 'danger',
+      onConfirm: () => {
+        const updatedCurriculum: MockCourseCurriculum = {
+          ...curriculum,
+          modules: (curriculum.modules || []).map((m) =>
+            m.id === modId
+              ? { ...m, assignments: (m.assignments || []).filter((a) => a.id !== asgId) }
+              : m
+          ),
+        };
 
-    const updatedCurriculum: MockCourseCurriculum = {
-      ...curriculum,
-      modules: (curriculum.modules || []).map((m) =>
-        m.id === modId
-          ? { ...m, assignments: (m.assignments || []).filter((a) => a.id !== asgId) }
-          : m
-      ),
-    };
+        if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
+        else setLocalCurriculum(updatedCurriculum);
 
-    if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
-    else setLocalCurriculum(updatedCurriculum);
-
-    if (onLogAudit) {
-      onLogAudit('حذف تكليف', `تم حذف التكليف "${asgTitle}"`);
-    }
+        if (onLogAudit) {
+          onLogAudit('حذف تكليف', `تم حذف التكليف "${asgTitle}"`);
+        }
+      },
+    });
   };
 
   // 8. إضافة سؤال لمصفوفة أسئلة الاختبار
   const handleAddQuestionToExam = () => {
     if (!newQText.trim() || !newOptA.trim() || !newOptB.trim()) {
-      alert('يرجى ملء نص السؤال وخيارين على الأقل');
+      showWarning('يرجى ملء نص السؤال وخيارين على الأقل.');
       return;
     }
 
@@ -762,6 +852,20 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       );
     }
 
+    // حفظ مفتاح الإجابات في المسار المحمي بشكل معزول عن المنهج العام (C-02)
+    const answerKeyRecord: Record<string, number> = {};
+    (newExamItem.questions || []).forEach((q) => {
+      if (typeof q.correctIndex === 'number') {
+        answerKeyRecord[q.id] = q.correctIndex;
+      }
+    });
+    if (currentCourse?.id && Object.keys(answerKeyRecord).length > 0) {
+      saveExamAnswerKey(currentCourse.id, newExamItem.id, answerKeyRecord).catch(() =>
+        showWarning('تم إنشاء الاختبار ولكن تعذر مزامنة مفتاح الإجابات السري في السحابة.')
+      );
+      setLocalAnswerKeysMap((prev) => ({ ...prev, [newExamItem.id]: answerKeyRecord }));
+    }
+
     const updatedCurriculum: MockCourseCurriculum = {
       ...curriculum,
       modules,
@@ -783,23 +887,30 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
   // 10. حذف اختبار من مديول
   const handleDeleteExam = (modId: string, exId: string, exTitle: string) => {
-    if (!window.confirm(`هل أنت متأكد من حذف الاختبار: "${exTitle}"؟`)) return;
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف الاختبار',
+      message: `هل أنت متأكد من حذف الاختبار: "${exTitle}"؟`,
+      confirmLabel: 'حذف الاختبار',
+      variant: 'danger',
+      onConfirm: () => {
+        const updatedCurriculum: MockCourseCurriculum = {
+          ...curriculum,
+          modules: (curriculum.modules || []).map((m) =>
+            m.id === modId
+              ? { ...m, exams: (m.exams || []).filter((e) => e.id !== exId) }
+              : m
+          ),
+        };
 
-    const updatedCurriculum: MockCourseCurriculum = {
-      ...curriculum,
-      modules: (curriculum.modules || []).map((m) =>
-        m.id === modId
-          ? { ...m, exams: (m.exams || []).filter((e) => e.id !== exId) }
-          : m
-      ),
-    };
+        if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
+        else setLocalCurriculum(updatedCurriculum);
 
-    if (onUpdateCurriculum) onUpdateCurriculum(updatedCurriculum);
-    else setLocalCurriculum(updatedCurriculum);
-
-    if (onLogAudit) {
-      onLogAudit('حذف اختبار', `تم حذف الاختبار "${exTitle}"`);
-    }
+        if (onLogAudit) {
+          onLogAudit('حذف اختبار', `تم حذف الاختبار "${exTitle}"`);
+        }
+      },
+    });
   };
 
   /** حساب ملخص تقدم ودرجات الطالب في المقرر الحالي */
@@ -809,13 +920,18 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
       currentCourse?.totalLessonsCount ||
       1;
     let completedLessonsCount = 0;
-    try {
-      const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
-      if (saved) {
-        completedLessonsCount = JSON.parse(saved).length;
+    const cloudCompleted = completedLessonsMap?.[st.studentUid];
+    if (Array.isArray(cloudCompleted)) {
+      completedLessonsCount = cloudCompleted.length;
+    } else {
+      try {
+        const saved = localStorage.getItem(`asira_completed_lessons_${st.studentUid}_${currentCourse?.id}`);
+        if (saved) {
+          completedLessonsCount = JSON.parse(saved).length;
+        }
+      } catch {
+        // تجاهل أخطاء قراءة التخزين المحلي
       }
-    } catch {
-      // تجاهل أخطاء قراءة التخزين المحلي
     }
     const lessonsPercent = Math.min(100, Math.round((completedLessonsCount / totalLessons) * 100));
     const remainingLessons = Math.max(0, totalLessons - completedLessonsCount);
@@ -916,6 +1032,22 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
   return (
     <div>
+      {isDataLoading && (
+        <div
+          className="alert-box alert-box-info"
+          style={{
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.88rem',
+            fontWeight: 600,
+          }}
+        >
+          <Loader2 size={16} className="animate-spin" />
+          <span>جاري مزامنة بيانات المقررات والطلاب مع السحابة...</span>
+        </div>
+      )}
       {/* المستوى الأول: قائمة الكورسات الحالية (عند عدم اختيار كورس محدد) */}
       {isLevel1 && (
         <div style={{ marginBottom: '2rem' }}>
@@ -970,7 +1102,12 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           </div>
 
           {/* شبكة بطاقات الكورسات أو رسالة الحالة الفارغة */}
-          {courses.length === 0 ? (
+          {courses.length === 0 && isDataLoading ? (
+            <div className="card" style={{ textAlign: 'center', padding: '3.5rem 1.5rem' }}>
+              <Loader2 size={34} color="var(--primary-600)" className="animate-spin" style={{ margin: '0 auto 1rem' }} />
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>جاري تحميل المقررات الأكاديمية...</p>
+            </div>
+          ) : courses.length === 0 ? (
             <div className="card" style={{
               textAlign: 'center',
               padding: '3.5rem 1.5rem',
@@ -1094,12 +1231,19 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (window.confirm(`هل أنت متأكد من حذف المقرر (${course.code}: ${course.title}) نهائياً من المنصة؟`)) {
-                                onDeleteCourse(course.id);
-                                if (onLogAudit) {
-                                  onLogAudit('حذف كورس', `تم حذف الكورس ${course.code} من قائمة الكورسات`);
-                                }
-                              }
+                              setConfirmState({
+                                isOpen: true,
+                                title: 'تأكيد حذف المقرر الدراسي',
+                                message: `هل أنت متأكد من حذف المقرر (${course.code}: ${course.title}) نهائياً من المنصة؟`,
+                                confirmLabel: 'حذف المقرر',
+                                variant: 'danger',
+                                onConfirm: () => {
+                                  onDeleteCourse(course.id);
+                                  if (onLogAudit) {
+                                    onLogAudit('حذف كورس', `تم حذف الكورس ${course.code} من قائمة الكورسات`);
+                                  }
+                                },
+                              });
                             }}
                             className="btn btn-ghost"
                             style={{ padding: '0.35rem 0.6rem', color: '#ef4444' }}
@@ -1239,1709 +1383,1775 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
             </button>
           </div>
 
-      {/* 1. تبويب تصحيح التكليفات (Assignments Hub) */}
-      {activeTab === 'assignments' && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-                قائمة تسليمات الطلاب للتكليفات
-              </h2>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                افتح رابط Google Drive المرفوع من الطالب، ورصد الدرجة أو تعديلها مع كتابة الملاحظات لتظهر فوراً للطالب.
-              </p>
-            </div>
-            <span className="badge badge-primary">
-              كود الكورس: {currentCourse?.code}
-            </span>
-          </div>
+          {/* 1. تبويب تصحيح التكليفات (Assignments Hub) */}
+          {activeTab === 'assignments' && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                    قائمة تسليمات الطلاب للتكليفات
+                  </h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    افتح رابط Google Drive المرفوع من الطالب، ورصد الدرجة أو تعديلها مع كتابة الملاحظات لتظهر فوراً للطالب.
+                  </p>
+                </div>
+                <span className="badge badge-primary">
+                  كود الكورس: {currentCourse?.code}
+                </span>
+              </div>
 
-          {/* شريط البحث وفلاتر حالة التكليفات */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-              <input
-                type="text"
-                value={submissionSearch}
-                onChange={(e) => setSubmissionSearch(e.target.value)}
-                placeholder="ابحث باسم الطالب أو الجامعة أو التكليف..."
-                style={{
-                  width: '100%',
-                  padding: '0.55rem 2.2rem 0.55rem 0.85rem',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-main)',
-                  color: 'var(--text-main)',
-                  fontSize: '0.85rem'
-                }}
+              {/* شريط البحث وفلاتر حالة التكليفات */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
+                  <input
+                    type="text"
+                    value={submissionSearch}
+                    onChange={(e) => setSubmissionSearch(e.target.value)}
+                    placeholder="ابحث باسم الطالب أو الجامعة أو التكليف..."
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 2.2rem 0.55rem 0.85rem',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-main)',
+                      color: 'var(--text-main)',
+                      fontSize: '0.85rem'
+                    }}
+                  />
+                  <Search size={16} color="var(--text-subtle)" style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)' }} />
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setSubmissionFilter('all')}
+                    className={`btn ${submissionFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    الكل ({submissions.length})
+                  </button>
+                  <button
+                    onClick={() => setSubmissionFilter('submitted')}
+                    className={`btn ${submissionFilter === 'submitted' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    بانتظار التصحيح ({submissions.filter(s => s.status === 'submitted').length})
+                  </button>
+                  <button
+                    onClick={() => setSubmissionFilter('graded')}
+                    className={`btn ${submissionFilter === 'graded' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    تم الرصد ({submissions.filter(s => s.status === 'graded').length})
+                  </button>
+                  <button
+                    onClick={() => setSubmissionFilter('revision_required')}
+                    className={`btn ${submissionFilter === 'revision_required' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    مطلوب تعديل ({submissions.filter(s => s.status === 'revision_required').length})
+                  </button>
+                </div>
+              </div>
+
+              <div className="table-responsive">
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.85rem' }}>الطالب والجامعة</th>
+                      <th style={{ padding: '0.85rem' }}>اسم التكليف</th>
+                      <th style={{ padding: '0.85rem' }}>النسخة</th>
+                      <th style={{ padding: '0.85rem' }}>ملف الطالب المرفوع</th>
+                      <th style={{ padding: '0.85rem' }}>الحالة</th>
+                      <th style={{ padding: '0.85rem' }}>الدرجة المرصودة</th>
+                      <th style={{ padding: '0.85rem' }}>الملاحظات المرصودة</th>
+                      <th style={{ padding: '0.85rem' }}>الإجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSubmissions.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
+                          لا توجد تسليمات تكليفات مسجلة حالياً
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredSubmissions.slice((subPage - 1) * INSTRUCTOR_PAGE_SIZE, subPage * INSTRUCTOR_PAGE_SIZE).map((sub) => (
+                        <tr key={sub.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '0.85rem' }}>
+                            <strong style={{ display: 'block', color: 'var(--text-main)' }}>{sub.studentName}</strong>
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{sub.university}</span>
+                          </td>
+                          <td style={{ padding: '0.85rem', fontWeight: 600 }}>{sub.assignmentTitle}</td>
+                          <td style={{ padding: '0.85rem' }}>
+                            <span className="badge badge-primary">v{sub.version}</span>
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            <a
+                              href={sanitizeUrl(sub.driveFileUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="btn btn-outline"
+                              style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem' }}
+                            >
+                              <ExternalLink size={13} />
+                              <span>فتح ملف Drive</span>
+                            </a>
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            {sub.status === 'graded' && <span className="badge badge-emerald">تم الرصد</span>}
+                            {sub.status === 'submitted' && <span className="badge badge-gold">بانتظار التصحيح</span>}
+                            {sub.status === 'revision_required' && <span className="badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>مطلوب تعديل</span>}
+                          </td>
+                          <td style={{ padding: '0.85rem', fontWeight: 800, fontSize: '0.95rem' }}>
+                            {sub.grade !== undefined ? `${sub.grade} / ${sub.maxScore}` : '—'}
+                          </td>
+                          <td style={{ padding: '0.85rem', fontSize: '0.8rem', maxWidth: '220px', color: 'var(--text-muted)' }}>
+                            {sub.instructorFeedback ? (
+                              <span title={sub.instructorFeedback} style={{ display: 'block', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                                "{sub.instructorFeedback}"
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-subtle)' }}>لا يوجد تعليق</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            <button
+                              onClick={() => {
+                                setSelectedSubmission(sub);
+                                setGradeInput(sub.grade !== undefined ? sub.grade : 0);
+                                setFeedbackInput(sub.instructorFeedback || '');
+                                setRequestRevisionToggle(sub.status === 'revision_required');
+                                setRevisionNotesInput(sub.revisionNotes || '');
+                              }}
+                              className="btn btn-primary"
+                              style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
+                            >
+                              <Edit3 size={13} />
+                              <span>{sub.grade !== undefined ? 'تعديل الدرجة' : 'تصحيح التكليف'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                currentPage={subPage}
+                totalItems={filteredSubmissions.length}
+                pageSize={INSTRUCTOR_PAGE_SIZE}
+                onPageChange={setSubPage}
               />
-              <Search size={16} color="var(--text-subtle)" style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)' }} />
-            </div>
 
-            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-              <button
-                onClick={() => setSubmissionFilter('all')}
-                className={`btn ${submissionFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                الكل ({submissions.length})
-              </button>
-              <button
-                onClick={() => setSubmissionFilter('submitted')}
-                className={`btn ${submissionFilter === 'submitted' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                بانتظار التصحيح ({submissions.filter(s => s.status === 'submitted').length})
-              </button>
-              <button
-                onClick={() => setSubmissionFilter('graded')}
-                className={`btn ${submissionFilter === 'graded' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                تم الرصد ({submissions.filter(s => s.status === 'graded').length})
-              </button>
-              <button
-                onClick={() => setSubmissionFilter('revision_required')}
-                className={`btn ${submissionFilter === 'revision_required' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                مطلوب تعديل ({submissions.filter(s => s.status === 'revision_required').length})
-              </button>
-            </div>
-          </div>
+              {/* نافذة تصحيح وإرسال التعليق للطالب (Modal) */}
+              {selectedSubmission && (
+                <div className="modal-overlay">
+                  <div className="modal-content">
+                    <button
+                      onClick={() => setSelectedSubmission(null)}
+                      className="btn btn-ghost"
+                      style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
+                    >
+                      ✕
+                    </button>
 
-          <div className="table-responsive">
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
-                  <th style={{ padding: '0.85rem' }}>الطالب والجامعة</th>
-                  <th style={{ padding: '0.85rem' }}>اسم التكليف</th>
-                  <th style={{ padding: '0.85rem' }}>النسخة</th>
-                  <th style={{ padding: '0.85rem' }}>ملف الطالب المرفوع</th>
-                  <th style={{ padding: '0.85rem' }}>الحالة</th>
-                  <th style={{ padding: '0.85rem' }}>الدرجة المرصودة</th>
-                  <th style={{ padding: '0.85rem' }}>الملاحظات المرصودة</th>
-                  <th style={{ padding: '0.85rem' }}>الإجراء</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredSubmissions.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
-                      لا توجد تسليمات تكليفات مسجلة حالياً
-                    </td>
-                  </tr>
-                ) : (
-                  filteredSubmissions.map((sub) => (
-                    <tr key={sub.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.85rem' }}>
-                        <strong style={{ display: 'block', color: 'var(--text-main)' }}>{sub.studentName}</strong>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{sub.university}</span>
-                      </td>
-                      <td style={{ padding: '0.85rem', fontWeight: 600 }}>{sub.assignmentTitle}</td>
-                      <td style={{ padding: '0.85rem' }}>
-                        <span className="badge badge-primary">v{sub.version}</span>
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
+                    <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.35rem', color: 'var(--text-main)' }}>
+                      تصحيح وتعديل تكليف: {selectedSubmission.studentName}
+                    </h3>
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                      التكليف: <strong>{selectedSubmission.assignmentTitle}</strong> (النسخة: v{selectedSubmission.version})
+                    </p>
+
+                    {/* زر مباشر لفتح ملف الطالب في Google Drive */}
+                    <div style={{ padding: '0.85rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+                        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>ملف حل التكليف على Google Drive:</span>
                         <a
-                          href={sanitizeUrl(sub.driveFileUrl)}
+                          href={sanitizeUrl(selectedSubmission.driveFileUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="btn btn-outline"
-                          style={{ fontSize: '0.8rem', padding: '0.35rem 0.65rem' }}
+                          style={{ fontSize: '0.82rem', padding: '0.35rem 0.75rem' }}
                         >
                           <ExternalLink size={13} />
-                          <span>فتح ملف Drive</span>
+                          <span>فتح الملف في نافذة جديدة</span>
                         </a>
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
-                        {sub.status === 'graded' && <span className="badge badge-emerald">تم الرصد</span>}
-                        {sub.status === 'submitted' && <span className="badge badge-gold">بانتظار التصحيح</span>}
-                        {sub.status === 'revision_required' && <span className="badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>مطلوب تعديل</span>}
-                      </td>
-                      <td style={{ padding: '0.85rem', fontWeight: 800, fontSize: '0.95rem' }}>
-                        {sub.grade !== undefined ? `${sub.grade} / ${sub.maxScore}` : '—'}
-                      </td>
-                      <td style={{ padding: '0.85rem', fontSize: '0.8rem', maxWidth: '220px', color: 'var(--text-muted)' }}>
-                        {sub.instructorFeedback ? (
-                          <span title={sub.instructorFeedback} style={{ display: 'block', textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
-                            "{sub.instructorFeedback}"
-                          </span>
-                        ) : (
-                          <span style={{ color: 'var(--text-subtle)' }}>لا يوجد تعليق</span>
-                        )}
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
-                        <button
-                          onClick={() => {
-                            setSelectedSubmission(sub);
-                            setGradeInput(sub.grade !== undefined ? sub.grade : 0);
-                            setFeedbackInput(sub.instructorFeedback || '');
-                            setRequestRevisionToggle(sub.status === 'revision_required');
-                            setRevisionNotesInput(sub.revisionNotes || '');
-                          }}
-                        className="btn btn-primary"
-                        style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                      >
-                        <Edit3 size={13} />
-                        <span>{sub.grade !== undefined ? 'تعديل الدرجة' : 'تصحيح التكليف'}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-            </table>
-          </div>
+                      </div>
+                      <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block' }}>
+                        💡 إذا تعذر فتح الملف أو ظهرت رسالة إذن بالدخول (Access Denied)، فعّل خيار "طلب إعادة تسليم وتعديل العمل" بالأسفل لتنبيه الطالب بفتح صلاحية العرض (Viewer).
+                      </span>
+                    </div>
 
-          {/* نافذة تصحيح وإرسال التعليق للطالب (Modal) */}
-          {selectedSubmission && (
-            <div className="modal-overlay">
-              <div className="modal-content">
-                <button
-                  onClick={() => setSelectedSubmission(null)}
-                  className="btn btn-ghost"
-                  style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
-                >
-                  ✕
-                </button>
+                    {/* خيار طلب إعادة التسليم والتعديل */}
+                    <div style={{ padding: '0.85rem', background: requestRevisionToggle ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-subtle)', border: requestRevisionToggle ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+                      <label htmlFor="revision-toggle" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 700, fontSize: '0.88rem' }}>
+                        <input
+                          id="revision-toggle"
+                          name="revisionToggle"
+                          type="checkbox"
+                          checked={requestRevisionToggle}
+                          onChange={(e) => setRequestRevisionToggle(e.target.checked)}
+                        />
+                        <RotateCcw size={15} color={requestRevisionToggle ? '#ef4444' : 'var(--primary-600)'} />
+                        <span>طلب إعادة تسليم وتعديل العمل من الطالب (Request Revision)</span>
+                      </label>
+                      {requestRevisionToggle && (
+                        <div style={{ marginTop: '0.65rem' }}>
+                          <input
+                            id="revision-notes-input"
+                            name="revisionNotesInput"
+                            type="text"
+                            value={revisionNotesInput}
+                            onChange={(e) => setRevisionNotesInput(e.target.value)}
+                            placeholder="أسباب طلب التعديل والتعليمات للطالب..."
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '1px solid #f87171', background: 'var(--bg-card)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+                          />
+                        </div>
+                      )}
+                    </div>
 
-                <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.35rem', color: 'var(--text-main)' }}>
-                  تصحيح وتعديل تكليف: {selectedSubmission.studentName}
-                </h3>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-                  التكليف: <strong>{selectedSubmission.assignmentTitle}</strong> (النسخة: v{selectedSubmission.version})
-                </p>
+                    {/* حقل رصد وتعديل الدرجة */}
+                    {!requestRevisionToggle && (
+                      <div style={{ marginBottom: '1.25rem' }}>
+                        <label htmlFor="assignment-grade-input" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                          الدرجة المرصودة (من {selectedSubmission.maxScore}):
+                        </label>
+                        <input
+                          id="assignment-grade-input"
+                          name="assignmentGradeInput"
+                          type="number"
+                          min={0}
+                          max={selectedSubmission.maxScore}
+                          value={gradeInput}
+                          onChange={(e) => setGradeInput(Number(e.target.value))}
+                          style={{ width: '120px', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.15rem', fontWeight: 800, textAlign: 'center' }}
+                        />
+                      </div>
+                    )}
 
-                {/* زر مباشر لفتح ملف الطالب في Google Drive */}
-                <div style={{ padding: '0.85rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                    <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>ملف حل التكليف على Google Drive:</span>
-                    <a
-                      href={sanitizeUrl(selectedSubmission.driveFileUrl)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn btn-outline"
-                      style={{ fontSize: '0.82rem', padding: '0.35rem 0.75rem' }}
-                    >
-                      <ExternalLink size={13} />
-                      <span>فتح الملف في نافذة جديدة</span>
-                    </a>
-                  </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', display: 'block' }}>
-                    💡 إذا تعذر فتح الملف أو ظهرت رسالة إذن بالدخول (Access Denied)، فعّل خيار "طلب إعادة تسليم وتعديل العمل" بالأسفل لتنبيه الطالب بفتح صلاحية العرض (Viewer).
-                  </span>
-                </div>
-
-                {/* خيار طلب إعادة التسليم والتعديل */}
-                <div style={{ padding: '0.85rem', background: requestRevisionToggle ? 'rgba(239, 68, 68, 0.08)' : 'var(--bg-subtle)', border: requestRevisionToggle ? '1px solid rgba(239, 68, 68, 0.3)' : '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
-                  <label htmlFor="revision-toggle" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer', fontWeight: 700, fontSize: '0.88rem' }}>
-                    <input
-                      id="revision-toggle"
-                      name="revisionToggle"
-                      type="checkbox"
-                      checked={requestRevisionToggle}
-                      onChange={(e) => setRequestRevisionToggle(e.target.checked)}
-                    />
-                    <RotateCcw size={15} color={requestRevisionToggle ? '#ef4444' : 'var(--primary-600)'} />
-                    <span>طلب إعادة تسليم وتعديل العمل من الطالب (Request Revision)</span>
-                  </label>
-                  {requestRevisionToggle && (
-                    <div style={{ marginTop: '0.65rem' }}>
-                      <input
-                        id="revision-notes-input"
-                        name="revisionNotesInput"
-                        type="text"
-                        value={revisionNotesInput}
-                        onChange={(e) => setRevisionNotesInput(e.target.value)}
-                        placeholder="أسباب طلب التعديل والتعليمات للطالب..."
-                        style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '1px solid #f87171', background: 'var(--bg-card)', color: 'var(--text-main)', fontSize: '0.85rem' }}
+                    {/* مربع كتابة تعليق وملاحظات المدرس للطالب */}
+                    <div style={{ marginBottom: '1.5rem' }}>
+                      <label htmlFor="assignment-feedback-input" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        تعليق وملاحظات المدرس للطالب (Feedback) — ستظهر للطالب فوراً:
+                      </label>
+                      <textarea
+                        id="assignment-feedback-input"
+                        name="assignmentFeedbackInput"
+                        rows={3}
+                        value={feedbackInput}
+                        onChange={(e) => setFeedbackInput(e.target.value)}
+                        placeholder="اكتب تعليقك الأكاديمي ونقاط القوة والتحسين..."
+                        style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', fontFamily: 'var(--font-arabic)', fontSize: '0.88rem' }}
                       />
                     </div>
-                  )}
-                </div>
 
-                {/* حقل رصد وتعديل الدرجة */}
-                {!requestRevisionToggle && (
-                  <div style={{ marginBottom: '1.25rem' }}>
-                    <label htmlFor="assignment-grade-input" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                      الدرجة المرصودة (من {selectedSubmission.maxScore}):
-                    </label>
-                    <input
-                      id="assignment-grade-input"
-                      name="assignmentGradeInput"
-                      type="number"
-                      min={0}
-                      max={selectedSubmission.maxScore}
-                      value={gradeInput}
-                      onChange={(e) => setGradeInput(Number(e.target.value))}
-                      style={{ width: '120px', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.15rem', fontWeight: 800, textAlign: 'center' }}
-                    />
+                    <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                      <button onClick={() => setSelectedSubmission(null)} className="btn btn-outline">
+                        إلغاء
+                      </button>
+                      <button onClick={handleSaveAssignmentGrading} className="btn btn-primary">
+                        <Save size={15} />
+                        <span>حفظ وتثبيت الدرجة والتعليق</span>
+                      </button>
+                    </div>
                   </div>
-                )}
+                </div>
+              )}
+            </div>
+          )}
 
-                {/* مربع كتابة تعليق وملاحظات المدرس للطالب */}
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <label htmlFor="assignment-feedback-input" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    تعليق وملاحظات المدرس للطالب (Feedback) — ستظهر للطالب فوراً:
-                  </label>
-                  <textarea
-                    id="assignment-feedback-input"
-                    name="assignmentFeedbackInput"
-                    rows={3}
-                    value={feedbackInput}
-                    onChange={(e) => setFeedbackInput(e.target.value)}
-                    placeholder="اكتب تعليقك الأكاديمي ونقاط القوة والتحسين..."
-                    style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)', fontFamily: 'var(--font-arabic)', fontSize: '0.88rem' }}
+          {/* 2. تبويب مراجعة وتعديل درجات الاختبارات */}
+          {activeTab === 'exams' && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                    محاولات الاختبارات وتعديل الدرجات
+                  </h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    مراجعة إجابات كل طالب، مع إمكانية تعديل الدرجة يدوياً (Manual Score Override) في أي وقت.
+                  </p>
+                </div>
+              </div>
+
+              {/* شريط البحث والفلترة للاختبارات */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+                <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
+                  <input
+                    type="text"
+                    value={examSearch}
+                    onChange={(e) => setExamSearch(e.target.value)}
+                    placeholder="ابحث باسم الطالب أو الاختبار..."
+                    style={{
+                      width: '100%',
+                      padding: '0.55rem 2.2rem 0.55rem 0.85rem',
+                      borderRadius: 'var(--radius-md)',
+                      border: '1px solid var(--border-color)',
+                      background: 'var(--bg-main)',
+                      color: 'var(--text-main)',
+                      fontSize: '0.85rem'
+                    }}
                   />
+                  <Search size={16} color="var(--text-subtle)" style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)' }} />
                 </div>
 
-                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-                  <button onClick={() => setSelectedSubmission(null)} className="btn btn-outline">
-                    إلغاء
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => setExamFilter('all')}
+                    className={`btn ${examFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    الكل ({examAttempts.length})
                   </button>
-                  <button onClick={handleSaveAssignmentGrading} className="btn btn-primary">
-                    <Save size={15} />
-                    <span>حفظ وتثبيت الدرجة والتعليق</span>
+                  <button
+                    onClick={() => setExamFilter('pending')}
+                    className={`btn ${examFilter === 'pending' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    بانتظار المراجعة ({examAttempts.filter(a => a.status !== 'approved').length})
+                  </button>
+                  <button
+                    onClick={() => setExamFilter('approved')}
+                    className={`btn ${examFilter === 'approved' ? 'btn-primary' : 'btn-outline'}`}
+                    style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
+                  >
+                    معتمدة رسمياً ({examAttempts.filter(a => a.status === 'approved').length})
                   </button>
                 </div>
               </div>
+
+              <div className="table-responsive">
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.85rem' }}>اسم الطالب</th>
+                      <th style={{ padding: '0.85rem' }}>اسم الاختبار</th>
+                      <th style={{ padding: '0.85rem' }}>تاريخ التسليم</th>
+                      <th style={{ padding: '0.85rem' }}>الدرجة المحسوبة</th>
+                      <th style={{ padding: '0.85rem' }}>الدرجة الرسمية</th>
+                      <th style={{ padding: '0.85rem' }}>الحالة</th>
+                      <th style={{ padding: '0.85rem' }}>الإجراء</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredExamAttempts.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
+                          لا توجد محاولات اختبارات مسجلة حالياً
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredExamAttempts.slice((examPage - 1) * INSTRUCTOR_PAGE_SIZE, examPage * INSTRUCTOR_PAGE_SIZE).map((att) => (
+                        <tr key={att.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '0.85rem' }}>
+                            <strong style={{ display: 'block', color: 'var(--text-main)' }}>{att.studentName}</strong>
+                            <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{att.university}</span>
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>{att.examTitle}</td>
+                          <td style={{ padding: '0.85rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{att.submittedAt}</td>
+                          <td style={{ padding: '0.85rem', color: 'var(--primary-700)', fontWeight: 700 }}>
+                            {att.calculatedScore} / {att.maxScore}
+                          </td>
+                          <td style={{ padding: '0.85rem', fontWeight: 800, fontSize: '0.95rem' }}>
+                            {att.officialGrade !== undefined ? `${att.officialGrade} / ${att.maxScore}` : 'قيد الاعتماد'}
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            {att.status === 'approved' ? (
+                              <span className="badge badge-emerald">معتمدة رسمياً</span>
+                            ) : (
+                              <span className="badge badge-gold">بانتظار المراجعة</span>
+                            )}
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            <button
+                              onClick={() => {
+                                setSelectedAttempt(att);
+                                setOverrideScoreInput(att.officialGrade !== undefined ? att.officialGrade : att.calculatedScore);
+                                setOverrideReasonInput(att.instructorRemarks || '');
+                              }}
+                              className="btn btn-primary"
+                              style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
+                            >
+                              <Eye size={13} />
+                              <span>{att.officialGrade !== undefined ? 'تعديل الدرجة' : 'مراجعة واعتماد'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                currentPage={examPage}
+                totalItems={filteredExamAttempts.length}
+                pageSize={INSTRUCTOR_PAGE_SIZE}
+                onPageChange={setExamPage}
+              />
+
+              {/* نافذة مراجعة وتعديل درجة الاختبار */}
+              {selectedAttempt && (
+                <div className="modal-overlay">
+                  <div className="modal-content" style={{ maxWidth: 'min(780px, 95vw)' }}>
+                    <button
+                      onClick={() => setSelectedAttempt(null)}
+                      className="btn btn-ghost"
+                      style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
+                    >
+                      ✕
+                    </button>
+
+                    <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.35rem' }}>
+                      مراجعة اختبار: {selectedAttempt.studentName}
+                    </h3>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                      الدرجة المحسوبة تلقائياً: <strong>{selectedAttempt.calculatedScore} / {selectedAttempt.maxScore}</strong>
+                    </p>
+
+                    <div className="table-responsive" style={{ marginBottom: '1.25rem' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.82rem' }}>
+                        <thead>
+                          <tr style={{ background: 'var(--bg-subtle)' }}>
+                            <th style={{ padding: '0.5rem' }}>السؤال</th>
+                            <th style={{ padding: '0.5rem' }}>إجابة الطالب</th>
+                            <th style={{ padding: '0.5rem' }}>الإجابة الصحيحة</th>
+                            <th style={{ padding: '0.5rem' }}>النقاط</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedAttempt.studentAnswers.length === 0 ? (
+                            <tr>
+                              <td colSpan={4} style={{ padding: '1rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+                                لا تتوفر تفاصيل إجابات مسجلة لهذه المحاولة.
+                              </td>
+                            </tr>
+                          ) : (
+                            selectedAttempt.studentAnswers.map((ans, idx) => (
+                              <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                <td style={{ padding: '0.5rem' }}>{ans.questionText}</td>
+                                <td style={{ padding: '0.5rem' }}>{ans.studentAnswer}</td>
+                                <td style={{ padding: '0.5rem', color: 'var(--primary-600)', fontWeight: 700 }}>{ans.correctAnswer}</td>
+                                <td style={{ padding: '0.5rem', fontWeight: 700 }}>{ans.points}/{ans.maxPoints}</td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* حقل تعديل الدرجة */}
+                    <div style={{ padding: '1rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '1rem', alignItems: 'center' }}>
+                        <div>
+                          <label htmlFor="override-score-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.25rem' }}>
+                            الدرجة المعتمدة:
+                          </label>
+                          <input
+                            id="override-score-input"
+                            name="overrideScoreInput"
+                            type="number"
+                            min={0}
+                            max={selectedAttempt.maxScore}
+                            value={overrideScoreInput}
+                            onChange={(e) => setOverrideScoreInput(Number(e.target.value))}
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.15rem', fontWeight: 800, textAlign: 'center' }}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="override-reason-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.25rem' }}>
+                            ملاحظات الاعتماد أو سبب التعديل:
+                          </label>
+                          <input
+                            id="override-reason-input"
+                            name="overrideReasonInput"
+                            type="text"
+                            value={overrideReasonInput}
+                            onChange={(e) => setOverrideReasonInput(e.target.value)}
+                            placeholder="سبب تعديل الدرجة..."
+                            style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-main)' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                      <button onClick={() => setSelectedAttempt(null)} className="btn btn-outline">
+                        إلغاء
+                      </button>
+                      <button onClick={handleCommitExamGrade} className="btn btn-primary">
+                        <CheckCircle2 size={15} />
+                        <span>تثبيت واعتماد الدرجة</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
-        </div>
-      )}
 
-      {/* 2. تبويب مراجعة وتعديل درجات الاختبارات */}
-      {activeTab === 'exams' && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-                محاولات الاختبارات وتعديل الدرجات
-              </h2>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                مراجعة إجابات كل طالب، مع إمكانية تعديل الدرجة يدوياً (Manual Score Override) في أي وقت.
-              </p>
-            </div>
-          </div>
+          {/* 3. تبويب منشئ المحتوى والتقييمات بالمديولات (Modular Curriculum Builder) */}
+          {activeTab === 'curriculum' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+              {/* شريط الإجراءات لإنشاء المديولات والدروس والتكاليف والامتحانات */}
+              <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderTop: '4px solid var(--primary-600)' }}>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
+                    <span className="badge badge-primary">{currentCourse?.code}</span>
+                    <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                      منشئ المنهج والمديولات والتقييمات الأكاديمية
+                    </h2>
+                  </div>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
+                    هيكلة الكورس على شكل وحدات (Modules)، وبناء المحاضرات والتكليفات والامتحانات داخل كل وحدة بالترتيب لكورس: <strong>{currentCourse?.title}</strong>
+                  </p>
+                </div>
 
-          {/* شريط البحث والفلترة للاختبارات */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
-            <div style={{ position: 'relative', width: '100%', maxWidth: '320px' }}>
-              <input
-                type="text"
-                value={examSearch}
-                onChange={(e) => setExamSearch(e.target.value)}
-                placeholder="ابحث باسم الطالب أو الاختبار..."
-                style={{
-                  width: '100%',
-                  padding: '0.55rem 2.2rem 0.55rem 0.85rem',
-                  borderRadius: 'var(--radius-md)',
-                  border: '1px solid var(--border-color)',
-                  background: 'var(--bg-main)',
-                  color: 'var(--text-main)',
-                  fontSize: '0.85rem'
-                }}
-              />
-              <Search size={16} color="var(--text-subtle)" style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)' }} />
-            </div>
+                {/* أزرار الإجراءات الرئيسية */}
+                <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <button
+                    onClick={() => {
+                      setNewModuleTitle('');
+                      setNewModuleDesc('');
+                      setIsAddModuleModalOpen(true);
+                    }}
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.85rem' }}
+                    id="add-new-module-btn"
+                  >
+                    <FolderPlus size={16} />
+                    <span>+ إضافة مديول / وحدة دراسية</span>
+                  </button>
 
-            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-              <button
-                onClick={() => setExamFilter('all')}
-                className={`btn ${examFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                الكل ({examAttempts.length})
-              </button>
-              <button
-                onClick={() => setExamFilter('pending')}
-                className={`btn ${examFilter === 'pending' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                بانتظار المراجعة ({examAttempts.filter(a => a.status !== 'approved').length})
-              </button>
-              <button
-                onClick={() => setExamFilter('approved')}
-                className={`btn ${examFilter === 'approved' ? 'btn-primary' : 'btn-outline'}`}
-                style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: 'var(--radius-full)' }}
-              >
-                معتمدة رسمياً ({examAttempts.filter(a => a.status === 'approved').length})
-              </button>
-            </div>
-          </div>
+                  <button
+                    onClick={() => {
+                      setTargetModuleId(curriculum.modules?.[0]?.id || '');
+                      setIsAddLessonModalOpen(true);
+                    }}
+                    className="btn btn-outline"
+                    style={{ fontSize: '0.85rem' }}
+                  >
+                    <Plus size={15} />
+                    <span>إضافة محاضرة</span>
+                  </button>
 
-          <div className="table-responsive">
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
-                  <th style={{ padding: '0.85rem' }}>اسم الطالب</th>
-                  <th style={{ padding: '0.85rem' }}>اسم الاختبار</th>
-                  <th style={{ padding: '0.85rem' }}>تاريخ التسليم</th>
-                  <th style={{ padding: '0.85rem' }}>الدرجة المحسوبة</th>
-                  <th style={{ padding: '0.85rem' }}>الدرجة الرسمية</th>
-                  <th style={{ padding: '0.85rem' }}>الحالة</th>
-                  <th style={{ padding: '0.85rem' }}>الإجراء</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredExamAttempts.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
-                      لا توجد محاولات اختبارات مسجلة حالياً
-                    </td>
-                  </tr>
-                ) : (
-                  filteredExamAttempts.map((att) => (
-                    <tr key={att.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                    <td style={{ padding: '0.85rem' }}>
-                      <strong style={{ display: 'block', color: 'var(--text-main)' }}>{att.studentName}</strong>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{att.university}</span>
-                    </td>
-                    <td style={{ padding: '0.85rem' }}>{att.examTitle}</td>
-                    <td style={{ padding: '0.85rem', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{att.submittedAt}</td>
-                    <td style={{ padding: '0.85rem', color: 'var(--primary-700)', fontWeight: 700 }}>
-                      {att.calculatedScore} / {att.maxScore}
-                    </td>
-                    <td style={{ padding: '0.85rem', fontWeight: 800, fontSize: '0.95rem' }}>
-                      {att.officialGrade !== undefined ? `${att.officialGrade} / ${att.maxScore}` : 'قيد الاعتماد'}
-                    </td>
-                    <td style={{ padding: '0.85rem' }}>
-                      {att.status === 'approved' ? (
-                        <span className="badge badge-emerald">معتمدة رسمياً</span>
-                      ) : (
-                        <span className="badge badge-gold">بانتظار المراجعة</span>
+                  <button
+                    onClick={() => {
+                      setTargetModuleId(curriculum.modules?.[0]?.id || '');
+                      setIsAddAssignmentModalOpen(true);
+                    }}
+                    className="btn btn-accent"
+                    style={{ fontSize: '0.85rem' }}
+                  >
+                    <Plus size={15} />
+                    <span>إضافة تكليف</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setTargetModuleId(curriculum.modules?.[0]?.id || '');
+                      setExamQuestions([]);
+                      setExamTitle('');
+                      setExamDuration(30);
+                      setExamMaxScore(30);
+                      setIsAddExamModalOpen(true);
+                    }}
+                    className="btn btn-outline"
+                    style={{ fontSize: '0.85rem' }}
+                  >
+                    <Plus size={15} />
+                    <span>إضافة اختبار</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsEditCourseModalOpen(true)}
+                    className="btn btn-ghost"
+                    style={{ fontSize: '0.85rem' }}
+                    id="builder-edit-course-btn"
+                  >
+                    <Edit3 size={15} />
+                    <span>إعدادات الكورس</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* بطاقة ملخص تفاصيل الكورس والمشرفين */}
+              {currentCourse && (
+                <div className="card" style={{ display: 'flex', gap: '1.25rem', alignItems: 'center', flexWrap: 'wrap', background: 'var(--bg-subtle)' }}>
+                  <div style={{ width: '120px', height: '75px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', border: '1px solid var(--border-color)', flexShrink: 0 }}>
+                    <img
+                      src={currentCourse.coverUrl}
+                      alt={currentCourse.title}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    />
+                  </div>
+                  <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', flexWrap: 'wrap' }}>
+                      <span className="badge badge-primary">{currentCourse.code}</span>
+                      {currentCourse.status === 'coming_soon' && (
+                        <span className="badge" style={{ background: '#f59e0b', color: '#fff', fontWeight: 800 }}>
+                          ⏳ قريباً - قيد الإعداد
+                        </span>
                       )}
-                    </td>
-                    <td style={{ padding: '0.85rem' }}>
-                      <button
-                        onClick={() => {
-                          setSelectedAttempt(att);
-                          setOverrideScoreInput(att.officialGrade !== undefined ? att.officialGrade : att.calculatedScore);
-                          setOverrideReasonInput(att.instructorRemarks || '');
-                        }}
-                        className="btn btn-primary"
-                        style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                      >
-                        <Eye size={13} />
-                        <span>{att.officialGrade !== undefined ? 'تعديل الدرجة' : 'مراجعة واعتماد'}</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                      <strong style={{ fontSize: '1.05rem', color: 'var(--text-main)' }}>{currentCourse.title}</strong>
+                    </div>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '0 0 0.35rem' }}>
+                      المشرفون: <strong>{currentCourse.instructorNames?.join('، ') || 'المشرف الأكاديمي'}</strong> | درجة النجاح: <strong>{currentCourse.passingScore}%</strong> | الوحدات المجهزة: <strong>{curriculum.modules?.length || 0} وحدة</strong>
+                    </p>
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', margin: 0 }}>
+                      {currentCourse.summary}
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => setIsEditCourseModalOpen(true)}
+                    className="btn btn-outline"
+                    style={{ fontSize: '0.82rem', padding: '0.45rem 1rem' }}
+                  >
+                    <Edit3 size={14} />
+                    <span>تعديل التفاصيل والغلاف</span>
+                  </button>
+                </div>
               )}
-            </tbody>
-            </table>
-          </div>
 
-          {/* نافذة مراجعة وتعديل درجة الاختبار */}
-          {selectedAttempt && (
-            <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: 'min(780px, 95vw)' }}>
-                <button
-                  onClick={() => setSelectedAttempt(null)}
-                  className="btn btn-ghost"
-                  style={{ position: 'absolute', top: '16px', left: '16px', padding: '0.4rem' }}
-                >
-                  ✕
-                </button>
+              {/* قائمة المديولات ومحتوياتها المنظمة بالترتيب */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                {(!curriculum.modules || curriculum.modules.length === 0) ? (
+                  <div className="card" style={{ textAlign: 'center', padding: '3.5rem 1.5rem', border: '2px dashed var(--border-color)' }}>
+                    <FolderPlus size={48} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
+                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.5rem' }}>
+                      لم يتم إنشاء أي مديولات أو وحدات في هذا الكورس بعد
+                    </h3>
+                    <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: 'min(520px, 95vw)', margin: '0 auto 1.5rem' }}>
+                      ابدأ ببناء المحتوى الأكاديمي عبر إنشاء المديول الأول، ثم أضف الدروس والتكليفات والاختبارات التفاعلية بداخله.
+                    </p>
+                    <button
+                      onClick={() => {
+                        setNewModuleTitle('الوحدة الأولى: مدخل وأساسيات المسار');
+                        setNewModuleDesc('المفاهيم التأسيسية وأهداف البرنامج التدريبي');
+                        setIsAddModuleModalOpen(true);
+                      }}
+                      className="btn btn-primary"
+                      style={{ padding: '0.65rem 1.75rem', fontSize: '0.92rem' }}
+                    >
+                      <Plus size={16} />
+                      <span>+ إنشاء أول مديول للكورس الآن</span>
+                    </button>
+                  </div>
+                ) : (
+                  curriculum.modules.map((mod, modIdx) => (
+                    <div key={mod.id} className="card" style={{ padding: '0', overflow: 'hidden', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-sm)' }}>
+                      {/* رأس المديول وأزرار إدارته */}
+                      <div style={{
+                        padding: '1rem 1.25rem',
+                        background: 'var(--bg-subtle)',
+                        borderBottom: '1px solid var(--border-color)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.75rem'
+                      }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <span className="badge badge-primary" style={{ fontWeight: 800, fontSize: '0.82rem' }}>
+                              مديول {modIdx + 1}
+                            </span>
+                            <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
+                              {mod.title}
+                            </h3>
+                            {mod.status === 'coming_soon' && (
+                              <span className="badge" style={{ background: '#f59e0b', color: '#fff', fontSize: '0.75rem' }}>
+                                قريباً
+                              </span>
+                            )}
+                          </div>
+                          {mod.description && (
+                            <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0.35rem 0 0' }}>
+                              {mod.description}
+                            </p>
+                          )}
+                        </div>
 
-                <h3 style={{ fontSize: '1.3rem', fontWeight: 800, marginBottom: '0.35rem' }}>
-                  مراجعة اختبار: {selectedAttempt.studentName}
-                </h3>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-                  الدرجة المحسوبة تلقائياً: <strong>{selectedAttempt.calculatedScore} / {selectedAttempt.maxScore}</strong>
-                </p>
+                        {/* أزرار التحكم بالمديول وإضافة العناصر إليه */}
+                        <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <button
+                            onClick={() => {
+                              setTargetModuleId(mod.id);
+                              setIsAddLessonModalOpen(true);
+                            }}
+                            className="btn btn-primary"
+                            style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+                            title="إضافة درس في هذه الوحدة"
+                          >
+                            <Plus size={13} />
+                            <span>درس</span>
+                          </button>
 
-                <div className="table-responsive" style={{ marginBottom: '1.25rem' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.82rem' }}>
+                          <button
+                            onClick={() => {
+                              setTargetModuleId(mod.id);
+                              setIsAddAssignmentModalOpen(true);
+                            }}
+                            className="btn btn-accent"
+                            style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+                            title="إضافة تكليف في هذه الوحدة"
+                          >
+                            <Plus size={13} />
+                            <span>تكليف</span>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setTargetModuleId(mod.id);
+                              setExamQuestions([]);
+                              setExamTitle('');
+                              setExamDuration(30);
+                              setExamMaxScore(30);
+                              setIsAddExamModalOpen(true);
+                            }}
+                            className="btn btn-outline"
+                            style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
+                            title="إضافة اختبار في هذه الوحدة"
+                          >
+                            <Plus size={13} />
+                            <span>اختبار</span>
+                          </button>
+
+                          <button
+                            onClick={() => {
+                              setModuleToEdit(mod);
+                              setEditModuleTitle(mod.title);
+                              setEditModuleDesc(mod.description || '');
+                              setEditModuleStatus(mod.status === 'coming_soon' ? 'coming_soon' : 'published');
+                              setIsEditModuleModalOpen(true);
+                            }}
+                            className="btn btn-ghost"
+                            style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem' }}
+                            title="تعديل عنوان ووصف هذه الوحدة"
+                          >
+                            <Edit3 size={13} />
+                            <span>تعديل</span>
+                          </button>
+
+                          <button
+                            onClick={() => handleDeleteModule(mod.id, mod.title)}
+                            className="btn btn-ghost"
+                            style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem', color: '#ef4444' }}
+                            title="حذف هذه الوحدة بالكامل"
+                          >
+                            <Trash2 size={13} />
+                            <span>حذف</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* قائمة العناصر داخل المديول (الدروس والتكليفات والامتحانات) */}
+                      <div style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                        {/* 1. الدروس */}
+                        {mod.lessons && mod.lessons.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                              🎥 المحاضرات والدروس المسجلة ({mod.lessons.length}):
+                            </span>
+                            {mod.lessons.map((les) => {
+                              const isAudio = les.mediaType === 'audio' || !!(les.audioUrl || les.driveAudioUrl);
+                              return (
+                                <div
+                                  key={les.id}
+                                  style={{
+                                    padding: '0.65rem 0.85rem',
+                                    background: 'var(--bg-card)',
+                                    border: '1px solid var(--border-color)',
+                                    borderRadius: 'var(--radius-sm)',
+                                    display: 'flex',
+                                    justifyContent: 'space-between',
+                                    alignItems: 'center',
+                                    flexWrap: 'wrap',
+                                    gap: '0.5rem',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', minWidth: 0 }}>
+                                    {isAudio ? (
+                                      <Headphones size={16} color="#3b82f6" style={{ flexShrink: 0 }} />
+                                    ) : (
+                                      <PlayCircle size={16} color="var(--primary-600)" style={{ flexShrink: 0 }} />
+                                    )}
+                                    <strong style={{ fontSize: '0.88rem' }}>{les.title}</strong>
+                                    <span style={{
+                                      fontSize: '0.7rem',
+                                      background: isAudio ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)',
+                                      color: isAudio ? '#60a5fa' : '#34d399',
+                                      padding: '0.1rem 0.45rem',
+                                      borderRadius: '4px',
+                                      fontWeight: 700
+                                    }}>
+                                      {isAudio ? 'تسجيل صوتي' : 'فيديو'}
+                                    </span>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({les.durationMinutes} دقيقة)</span>
+                                  </div>
+
+                                  <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                    <button
+                                      onClick={() => setPreviewLesson(les)}
+                                      className="btn btn-outline"
+                                      style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                    >
+                                      <span>معاينة</span>
+                                    </button>
+                                    {les.drivePdfUrl && (
+                                      <a
+                                        href={sanitizeUrl(les.drivePdfUrl)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="btn btn-outline"
+                                        style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                      >
+                                        <span>السلايدات</span>
+                                      </a>
+                                    )}
+                                    <button
+                                      onClick={() => handleDeleteLesson(mod.id, les.id, les.title)}
+                                      className="btn btn-ghost"
+                                      style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
+                                      title="حذف هذا الدرس"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* 2. التكليفات داخل هذا المديول */}
+                        {mod.assignments && mod.assignments.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                              📄 التكليفات العملية ({mod.assignments.length}):
+                            </span>
+                            {mod.assignments.map((asg) => (
+                              <div
+                                key={asg.id}
+                                style={{
+                                  padding: '0.65rem 0.85rem',
+                                  background: 'var(--bg-card)',
+                                  border: '1px solid var(--border-color)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: '0.5rem',
+                                  borderRight: '3px solid var(--accent-emerald)'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                  <FileText size={16} color="var(--accent-emerald)" />
+                                  <div>
+                                    <strong style={{ fontSize: '0.88rem', display: 'block' }}>{asg.title}</strong>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                      الدرجة القصوى: {asg.maxScore} نقطة {asg.deadline ? `• الموعد: ${asg.deadline}` : ''}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                                  {asg.driveTemplateUrl && (
+                                    <a
+                                      href={sanitizeUrl(asg.driveTemplateUrl)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="btn btn-outline"
+                                      style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                    >
+                                      <ExternalLink size={12} />
+                                      <span>قالب Drive</span>
+                                    </a>
+                                  )}
+                                  <button
+                                    onClick={() => handleDeleteAssignment(mod.id, asg.id, asg.title)}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
+                                    title="حذف هذا التكليف"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* 3. الامتحانات والاختبارات داخل هذا المديول */}
+                        {mod.exams && mod.exams.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                              🏆 الاختبارات والتقييمات ({mod.exams.length}):
+                            </span>
+                            {mod.exams.map((ex) => (
+                              <div
+                                key={ex.id}
+                                style={{
+                                  padding: '0.65rem 0.85rem',
+                                  background: 'var(--bg-card)',
+                                  border: '1px solid var(--border-color)',
+                                  borderRadius: 'var(--radius-sm)',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  flexWrap: 'wrap',
+                                  gap: '0.5rem',
+                                  borderRight: '3px solid var(--accent-gold)'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                  <Award size={16} color="var(--accent-gold)" />
+                                  <div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                      <strong style={{ fontSize: '0.88rem' }}>{ex.title}</strong>
+                                      <span className="badge badge-gold" style={{ fontSize: '0.72rem' }}>
+                                        {ex.examType === 'quiz' ? 'كويز سريع' : ex.examType === 'theory' ? 'نظري Mid-Term' : 'امتحان شامل'}
+                                      </span>
+                                    </div>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                                      المدة: {ex.durationMinutes} دقيقة • الدرجة: {ex.maxScore} نقطة • الأسئلة: {ex.questions?.length || 0} أسئلة
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                                  <button
+                                    onClick={() => setExamSummaryModal(ex)}
+                                    className="btn btn-outline"
+                                    style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
+                                    title="معاينة تفاصيل وأسئلة الاختبار"
+                                  >
+                                    <Eye size={12} />
+                                    <span>معاينة</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteExam(mod.id, ex.id, ex.title)}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
+                                    title="حذف هذا الاختبار"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* إذا كانت الوحدة فارغة تماماً */}
+                        {(!mod.lessons || mod.lessons.length === 0) &&
+                          (!mod.assignments || mod.assignments.length === 0) &&
+                          (!mod.exams || mod.exams.length === 0) && (
+                            <div style={{ padding: '1.25rem', textAlign: 'center', background: 'var(--bg-card)', borderRadius: 'var(--radius-sm)', border: '1px dashed var(--border-color)', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+                              الوحدة فارغة حالياً. استخدم أزرار <strong>(+ درس)</strong> أو <strong>(+ تكليف)</strong> أو <strong>(+ اختبار)</strong> بالأعلى لإضافة محتوى إليها.
+                            </div>
+                          )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 4. تبويب الامتحان العملي الحضوري */}
+          {activeTab === 'practical' && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                    رصد وتعديل الامتحان العملي الحضوري بالجامعة
+                  </h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    رصد درجات الامتحان العملي الحضوري المنعقد في المعمل المركزي (من 50 درجة).
+                  </p>
+                </div>
+                {courseApprovedStudents.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setNewPracticalStudentUid(courseApprovedStudents[0]?.studentUid || '');
+                      setNewPracticalScore(40);
+                      setNewPracticalNotes('أداء متميز في الاختبار العملي الحضوري');
+                      setIsAddPracticalModalOpen(true);
+                    }}
+                    className="btn btn-primary"
+                    style={{ fontSize: '0.85rem', padding: '0.45rem 0.95rem' }}
+                  >
+                    <Plus size={15} />
+                    <span>رصد درجة عملي لطالب جديد</span>
+                  </button>
+                )}
+              </div>
+
+              {courseApprovedStudents.length === 0 ? (
+                <div style={{
+                  textAlign: 'center',
+                  padding: '3rem 1.5rem',
+                  background: 'var(--bg-main)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px dashed var(--border-color)',
+                }}>
+                  <GraduationCap size={44} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                    لا يوجد طلاب مسجلون رسمياً في هذا المقرر بعد
+                  </h3>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
+                    بمجرد تقديم الطلاب لطلبات الالتحاق واعتمادها من قبل الإدارة الأكاديمية، سيظهرون تلقائياً هنا لرصد درجات الامتحان العملي وتثبيتها في سجلاتهم.
+                  </p>
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
                     <thead>
-                      <tr style={{ background: 'var(--bg-subtle)' }}>
-                        <th style={{ padding: '0.5rem' }}>السؤال</th>
-                        <th style={{ padding: '0.5rem' }}>إجابة الطالب</th>
-                        <th style={{ padding: '0.5rem' }}>الإجابة الصحيحة</th>
-                        <th style={{ padding: '0.5rem' }}>النقاط</th>
+                      <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
+                        <th style={{ padding: '0.85rem' }}>اسم الطالب والبيانات الأكاديمية</th>
+                        <th style={{ padding: '0.85rem' }}>تاريخ القبول</th>
+                        <th style={{ padding: '0.85rem' }}>الدرجة المرصودة (من 50)</th>
+                        <th style={{ padding: '0.85rem' }}>الملاحظات الأكاديمية</th>
+                        <th style={{ padding: '0.85rem' }}>الإجراء</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {selectedAttempt.studentAnswers.map((ans, idx) => (
-                        <tr key={idx} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                          <td style={{ padding: '0.5rem' }}>{ans.questionText}</td>
-                          <td style={{ padding: '0.5rem' }}>{ans.studentAnswer}</td>
-                          <td style={{ padding: '0.5rem', color: 'var(--primary-600)', fontWeight: 700 }}>{ans.correctAnswer}</td>
-                          <td style={{ padding: '0.5rem', fontWeight: 700 }}>{ans.points}/{ans.maxPoints}</td>
-                        </tr>
-                      ))}
+                      {courseApprovedStudents.map((st) => {
+                        const gradeInfo = practicalGrades[st.studentUid] || practicalGrades[st.id];
+                        const isGraded = gradeInfo && gradeInfo.score !== undefined;
+                        return (
+                          <tr key={st.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                            <td style={{ padding: '0.85rem' }}>
+                              <strong style={{ display: 'block', color: 'var(--text-main)' }}>{st.studentName}</strong>
+                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                {st.university} {st.specialty ? `• ${st.specialty}` : ''}
+                              </div>
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
+                                {st.studentEmail}
+                              </div>
+                            </td>
+                            <td style={{ padding: '0.85rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                              {st.requestedAt || '—'}
+                            </td>
+                            <td style={{ padding: '0.85rem' }}>
+                              {isGraded ? (
+                                <span style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--primary-700)' }}>
+                                  {gradeInfo.score} / 50
+                                </span>
+                              ) : (
+                                <span className="badge badge-subtle" style={{ fontSize: '0.78rem' }}>
+                                  لم يُرصد بعد
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ padding: '0.85rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
+                              {gradeInfo?.notes || '—'}
+                            </td>
+                            <td style={{ padding: '0.85rem' }}>
+                              <button
+                                onClick={() => setSelectedPracticalStudent({
+                                  id: st.studentUid,
+                                  name: st.studentName,
+                                  score: gradeInfo?.score !== undefined ? gradeInfo.score : 40,
+                                  notes: gradeInfo?.notes || 'أداء متميز في اختبار تحليل البيانات الإحصائية الحضوري',
+                                })}
+                                className="btn btn-outline"
+                                style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                              >
+                                <Edit3 size={13} />
+                                <span>{isGraded ? 'تعديل الدرجة' : 'رصد الدرجة'}</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
+              )}
 
-                {/* حقل تعديل الدرجة */}
-                <div style={{ padding: '1rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)', marginBottom: '1.25rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '140px 1fr', gap: '1rem', alignItems: 'center' }}>
-                    <div>
-                      <label htmlFor="override-score-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                        الدرجة المعتمدة:
+              {/* نافذة تعديل أو رصد درجة الطالب العملي المحدد */}
+              {selectedPracticalStudent && (
+                <div className="modal-overlay">
+                  <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
+                    <button
+                      onClick={() => setSelectedPracticalStudent(null)}
+                      className="btn btn-ghost"
+                      style={{ position: 'absolute', top: '12px', left: '12px' }}
+                    >
+                      ✕
+                    </button>
+
+                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.4rem' }}>
+                      رصد وتعديل درجة الامتحان العملي: {selectedPracticalStudent.name}
+                    </h3>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                      الامتحان العملي الحضوري في المعمل المركزي
+                    </p>
+
+                    <div style={{ marginBottom: '1rem' }}>
+                      <label htmlFor="edit-practical-score" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        الدرجة المرصودة (من 50):
                       </label>
                       <input
-                        id="override-score-input"
-                        name="overrideScoreInput"
+                        id="edit-practical-score"
+                        name="editPracticalScore"
                         type="number"
                         min={0}
-                        max={selectedAttempt.maxScore}
-                        value={overrideScoreInput}
-                        onChange={(e) => setOverrideScoreInput(Number(e.target.value))}
-                        style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.15rem', fontWeight: 800, textAlign: 'center' }}
+                        max={50}
+                        value={selectedPracticalStudent.score}
+                        onChange={(e) => setSelectedPracticalStudent({ ...selectedPracticalStudent, score: Number(e.target.value) })}
+                        style={{ width: '130px', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.2rem', fontWeight: 800, textAlign: 'center' }}
                       />
                     </div>
-                    <div>
-                      <label htmlFor="override-reason-input" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                        ملاحظات الاعتماد أو سبب التعديل:
+
+                    <div style={{ marginBottom: '1.5rem' }}>
+                      <label htmlFor="edit-practical-notes" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        الملاحظات الأكاديمية على أداء الطالب:
                       </label>
                       <input
-                        id="override-reason-input"
-                        name="overrideReasonInput"
+                        id="edit-practical-notes"
+                        name="editPracticalNotes"
                         type="text"
-                        value={overrideReasonInput}
-                        onChange={(e) => setOverrideReasonInput(e.target.value)}
-                        placeholder="سبب تعديل الدرجة..."
-                        style={{ width: '100%', padding: '0.55rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-card)', color: 'var(--text-main)' }}
+                        value={selectedPracticalStudent.notes}
+                        onChange={(e) => setSelectedPracticalStudent({ ...selectedPracticalStudent, notes: e.target.value })}
+                        style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
                       />
                     </div>
-                  </div>
-                </div>
 
-                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-                  <button onClick={() => setSelectedAttempt(null)} className="btn btn-outline">
-                    إلغاء
-                  </button>
-                  <button onClick={handleCommitExamGrade} className="btn btn-primary">
-                    <CheckCircle2 size={15} />
-                    <span>تثبيت واعتماد الدرجة</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* 3. تبويب منشئ المحتوى والتقييمات بالمديولات (Modular Curriculum Builder) */}
-      {activeTab === 'curriculum' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {/* شريط الإجراءات لإنشاء المديولات والدروس والتكاليف والامتحانات */}
-          <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem', borderTop: '4px solid var(--primary-600)' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.25rem' }}>
-                <span className="badge badge-primary">{currentCourse?.code}</span>
-                <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-                  منشئ المنهج والمديولات والتقييمات الأكاديمية
-                </h2>
-              </div>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
-                هيكلة الكورس على شكل وحدات (Modules)، وبناء المحاضرات والتكليفات والامتحانات داخل كل وحدة بالترتيب لكورس: <strong>{currentCourse?.title}</strong>
-              </p>
-            </div>
-
-            {/* أزرار الإجراءات الرئيسية */}
-            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <button
-                onClick={() => {
-                  setNewModuleTitle('');
-                  setNewModuleDesc('');
-                  setIsAddModuleModalOpen(true);
-                }}
-                className="btn btn-primary"
-                style={{ fontSize: '0.85rem' }}
-                id="add-new-module-btn"
-              >
-                <FolderPlus size={16} />
-                <span>+ إضافة مديول / وحدة دراسية</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setTargetModuleId(curriculum.modules?.[0]?.id || '');
-                  setIsAddLessonModalOpen(true);
-                }}
-                className="btn btn-outline"
-                style={{ fontSize: '0.85rem' }}
-              >
-                <Plus size={15} />
-                <span>إضافة محاضرة</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setTargetModuleId(curriculum.modules?.[0]?.id || '');
-                  setIsAddAssignmentModalOpen(true);
-                }}
-                className="btn btn-accent"
-                style={{ fontSize: '0.85rem' }}
-              >
-                <Plus size={15} />
-                <span>إضافة تكليف</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setTargetModuleId(curriculum.modules?.[0]?.id || '');
-                  setExamQuestions([]);
-                  setExamTitle('');
-                  setExamDuration(30);
-                  setExamMaxScore(30);
-                  setIsAddExamModalOpen(true);
-                }}
-                className="btn btn-outline"
-                style={{ fontSize: '0.85rem' }}
-              >
-                <Plus size={15} />
-                <span>إضافة اختبار</span>
-              </button>
-
-              <button
-                onClick={() => setIsEditCourseModalOpen(true)}
-                className="btn btn-ghost"
-                style={{ fontSize: '0.85rem' }}
-                id="builder-edit-course-btn"
-              >
-                <Edit3 size={15} />
-                <span>إعدادات الكورس</span>
-              </button>
-            </div>
-          </div>
-
-          {/* بطاقة ملخص تفاصيل الكورس والمشرفين */}
-          {currentCourse && (
-            <div className="card" style={{ display: 'flex', gap: '1.25rem', alignItems: 'center', flexWrap: 'wrap', background: 'var(--bg-subtle)' }}>
-              <div style={{ width: '120px', height: '75px', borderRadius: 'var(--radius-sm)', overflow: 'hidden', border: '1px solid var(--border-color)', flexShrink: 0 }}>
-                <img
-                  src={currentCourse.coverUrl}
-                  alt={currentCourse.title}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                />
-              </div>
-              <div style={{ flex: 1, minWidth: 'min(240px, 100%)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem', flexWrap: 'wrap' }}>
-                  <span className="badge badge-primary">{currentCourse.code}</span>
-                  {currentCourse.status === 'coming_soon' && (
-                    <span className="badge" style={{ background: '#f59e0b', color: '#fff', fontWeight: 800 }}>
-                      ⏳ قريباً - قيد الإعداد
-                    </span>
-                  )}
-                  <strong style={{ fontSize: '1.05rem', color: 'var(--text-main)' }}>{currentCourse.title}</strong>
-                </div>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: '0 0 0.35rem' }}>
-                  المشرفون: <strong>{currentCourse.instructorNames?.join('، ') || 'المشرف الأكاديمي'}</strong> | درجة النجاح: <strong>{currentCourse.passingScore}%</strong> | الوحدات المجهزة: <strong>{curriculum.modules?.length || 0} وحدة</strong>
-                </p>
-                <p style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', margin: 0 }}>
-                  {currentCourse.summary}
-                </p>
-              </div>
-              <button
-                onClick={() => setIsEditCourseModalOpen(true)}
-                className="btn btn-outline"
-                style={{ fontSize: '0.82rem', padding: '0.45rem 1rem' }}
-              >
-                <Edit3 size={14} />
-                <span>تعديل التفاصيل والغلاف</span>
-              </button>
-            </div>
-          )}
-
-          {/* قائمة المديولات ومحتوياتها المنظمة بالترتيب */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            {(!curriculum.modules || curriculum.modules.length === 0) ? (
-              <div className="card" style={{ textAlign: 'center', padding: '3.5rem 1.5rem', border: '2px dashed var(--border-color)' }}>
-                <FolderPlus size={48} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.5rem' }}>
-                  لم يتم إنشاء أي مديولات أو وحدات في هذا الكورس بعد
-                </h3>
-                <p style={{ fontSize: '0.88rem', color: 'var(--text-muted)', maxWidth: 'min(520px, 95vw)', margin: '0 auto 1.5rem' }}>
-                  ابدأ ببناء المحتوى الأكاديمي عبر إنشاء المديول الأول، ثم أضف الدروس والتكليفات والاختبارات التفاعلية بداخله.
-                </p>
-                <button
-                  onClick={() => {
-                    setNewModuleTitle('الوحدة الأولى: مدخل وأساسيات المسار');
-                    setNewModuleDesc('المفاهيم التأسيسية وأهداف البرنامج التدريبي');
-                    setIsAddModuleModalOpen(true);
-                  }}
-                  className="btn btn-primary"
-                  style={{ padding: '0.65rem 1.75rem', fontSize: '0.92rem' }}
-                >
-                  <Plus size={16} />
-                  <span>+ إنشاء أول مديول للكورس الآن</span>
-                </button>
-              </div>
-            ) : (
-              curriculum.modules.map((mod, modIdx) => (
-                <div key={mod.id} className="card" style={{ padding: '0', overflow: 'hidden', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-sm)' }}>
-                  {/* رأس المديول وأزرار إدارته */}
-                  <div style={{
-                    padding: '1rem 1.25rem',
-                    background: 'var(--bg-subtle)',
-                    borderBottom: '1px solid var(--border-color)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '0.75rem'
-                  }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        <span className="badge badge-primary" style={{ fontWeight: 800, fontSize: '0.82rem' }}>
-                          مديول {modIdx + 1}
-                        </span>
-                        <h3 style={{ fontSize: '1.1rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
-                          {mod.title}
-                        </h3>
-                        {mod.status === 'coming_soon' && (
-                          <span className="badge" style={{ background: '#f59e0b', color: '#fff', fontSize: '0.75rem' }}>
-                            قريباً
-                          </span>
-                        )}
-                      </div>
-                      {mod.description && (
-                        <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', margin: '0.35rem 0 0' }}>
-                          {mod.description}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* أزرار التحكم بالمديول وإضافة العناصر إليه */}
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                      <button onClick={() => setSelectedPracticalStudent(null)} className="btn btn-outline">
+                        إلغاء
+                      </button>
                       <button
                         onClick={() => {
-                          setTargetModuleId(mod.id);
-                          setIsAddLessonModalOpen(true);
+                          if (onUpdatePracticalGrade) {
+                            onUpdatePracticalGrade(selectedPracticalStudent.id, selectedPracticalStudent.score, selectedPracticalStudent.notes);
+                          } else {
+                            setLocalPracticalGrades((prev) => ({
+                              ...prev,
+                              [selectedPracticalStudent.id]: {
+                                score: selectedPracticalStudent.score,
+                                notes: selectedPracticalStudent.notes,
+                              }
+                            }));
+                            // حفظ الدرجة العملية في Firebase عند التشغيل المستقل
+                            if (currentCourse?.id) {
+                              fbSavePracticalGrade(selectedPracticalStudent.id, currentCourse.id, selectedPracticalStudent.score, selectedPracticalStudent.notes, 'المدرس الأكاديمي')
+                                .then(() => showSuccess('تم حفظ الدرجة العملية بنجاح.'))
+                                .catch(() => showError('تعذر حفظ الدرجة العملية في الخادم السحابي.'));
+                            }
+                          }
+
+                          if (onLogAudit) {
+                            onLogAudit(
+                              'رصد/تعديل درجة الامتحان العملي الحضوري',
+                              `رصد درجة الطالب (${selectedPracticalStudent.name}): ${selectedPracticalStudent.score}/50. الملاحظات: ${selectedPracticalStudent.notes}`
+                            );
+                          }
+
+                          setSelectedPracticalStudent(null);
                         }}
                         className="btn btn-primary"
-                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
-                        title="إضافة درس في هذه الوحدة"
                       >
-                        <Plus size={13} />
-                        <span>درس</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setTargetModuleId(mod.id);
-                          setIsAddAssignmentModalOpen(true);
-                        }}
-                        className="btn btn-accent"
-                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
-                        title="إضافة تكليف في هذه الوحدة"
-                      >
-                        <Plus size={13} />
-                        <span>تكليف</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setTargetModuleId(mod.id);
-                          setExamQuestions([]);
-                          setExamTitle('');
-                          setExamDuration(30);
-                          setExamMaxScore(30);
-                          setIsAddExamModalOpen(true);
-                        }}
-                        className="btn btn-outline"
-                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.65rem' }}
-                        title="إضافة اختبار في هذه الوحدة"
-                      >
-                        <Plus size={13} />
-                        <span>اختبار</span>
-                      </button>
-
-                      <button
-                        onClick={() => {
-                          setModuleToEdit(mod);
-                          setEditModuleTitle(mod.title);
-                          setEditModuleDesc(mod.description || '');
-                          setEditModuleStatus(mod.status === 'coming_soon' ? 'coming_soon' : 'published');
-                          setIsEditModuleModalOpen(true);
-                        }}
-                        className="btn btn-ghost"
-                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem' }}
-                        title="تعديل عنوان ووصف هذه الوحدة"
-                      >
-                        <Edit3 size={13} />
-                        <span>تعديل</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleDeleteModule(mod.id, mod.title)}
-                        className="btn btn-ghost"
-                        style={{ fontSize: '0.78rem', padding: '0.3rem 0.6rem', color: '#ef4444' }}
-                        title="حذف هذه الوحدة بالكامل"
-                      >
-                        <Trash2 size={13} />
-                        <span>حذف</span>
+                        <Save size={15} />
+                        <span>حفظ وتثبيت الدرجة</span>
                       </button>
                     </div>
                   </div>
+                </div>
+              )}
 
-                  {/* قائمة العناصر داخل المديول (الدروس والتكليفات والامتحانات) */}
-                  <div style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    {/* 1. الدروس */}
-                    {mod.lessons && mod.lessons.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                          🎥 المحاضرات والدروس المسجلة ({mod.lessons.length}):
-                        </span>
-                        {mod.lessons.map((les) => {
-                          const isAudio = les.mediaType === 'audio' || !!(les.audioUrl || les.driveAudioUrl);
-                          return (
-                            <div
-                              key={les.id}
-                              style={{
-                                padding: '0.65rem 0.85rem',
-                                background: 'var(--bg-card)',
-                                border: '1px solid var(--border-color)',
-                                borderRadius: 'var(--radius-sm)',
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                flexWrap: 'wrap',
-                                gap: '0.5rem',
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', minWidth: 0 }}>
-                                {isAudio ? (
-                                  <Headphones size={16} color="#3b82f6" style={{ flexShrink: 0 }} />
-                                ) : (
-                                  <PlayCircle size={16} color="var(--primary-600)" style={{ flexShrink: 0 }} />
-                                )}
-                                <strong style={{ fontSize: '0.88rem' }}>{les.title}</strong>
-                                <span style={{
-                                  fontSize: '0.7rem',
-                                  background: isAudio ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)',
-                                  color: isAudio ? '#60a5fa' : '#34d399',
-                                  padding: '0.1rem 0.45rem',
-                                  borderRadius: '4px',
-                                  fontWeight: 700
-                                }}>
-                                  {isAudio ? 'تسجيل صوتي' : 'فيديو'}
-                                </span>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>({les.durationMinutes} دقيقة)</span>
-                              </div>
+              {/* نافذة رصد درجة عملي جديدة لطالب */}
+              {isAddPracticalModalOpen && (
+                <div className="modal-overlay">
+                  <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
+                    <button
+                      onClick={() => setIsAddPracticalModalOpen(false)}
+                      className="btn btn-ghost"
+                      style={{ position: 'absolute', top: '12px', left: '12px' }}
+                    >
+                      ✕
+                    </button>
 
-                              <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                                <button
-                                  onClick={() => setPreviewLesson(les)}
-                                  className="btn btn-outline"
-                                  style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                                >
-                                  <span>معاينة</span>
-                                </button>
-                                {les.drivePdfUrl && (
-                                  <a
-                                    href={sanitizeUrl(les.drivePdfUrl)}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="btn btn-outline"
-                                    style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                                  >
-                                    <span>السلايدات</span>
-                                  </a>
-                                )}
-                                <button
-                                  onClick={() => handleDeleteLesson(mod.id, les.id, les.title)}
-                                  className="btn btn-ghost"
-                                  style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
-                                  title="حذف هذا الدرس"
-                                >
-                                  <Trash2 size={13} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.4rem' }}>
+                      رصد درجة امتحان عملي لطالب
+                    </h3>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
+                      اختر طالباً من المسجلين في المقرر وأدخل درجته وملاحظاته.
+                    </p>
 
-                    {/* 2. التكليفات داخل هذا المديول */}
-                    {mod.assignments && mod.assignments.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                          📄 التكليفات العملية ({mod.assignments.length}):
-                        </span>
-                        {mod.assignments.map((asg) => (
-                          <div
-                            key={asg.id}
-                            style={{
-                              padding: '0.65rem 0.85rem',
-                              background: 'var(--bg-card)',
-                              border: '1px solid var(--border-color)',
-                              borderRadius: 'var(--radius-sm)',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              flexWrap: 'wrap',
-                              gap: '0.5rem',
-                              borderRight: '3px solid var(--accent-emerald)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <FileText size={16} color="var(--accent-emerald)" />
-                              <div>
-                                <strong style={{ fontSize: '0.88rem', display: 'block' }}>{asg.title}</strong>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  الدرجة القصوى: {asg.maxScore} نقطة {asg.deadline ? `• الموعد: ${asg.deadline}` : ''}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-                              {asg.driveTemplateUrl && (
-                                <a
-                                  href={sanitizeUrl(asg.driveTemplateUrl)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="btn btn-outline"
-                                  style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                                >
-                                  <ExternalLink size={12} />
-                                  <span>قالب Drive</span>
-                                </a>
-                              )}
-                              <button
-                                onClick={() => handleDeleteAssignment(mod.id, asg.id, asg.title)}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
-                                title="حذف هذا التكليف"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </div>
+                    <div style={{ marginBottom: '1rem' }}>
+                      <label htmlFor="select-practical-student" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        اختر الطالب:
+                      </label>
+                      <select
+                        id="select-practical-student"
+                        name="practicalStudentUid"
+                        value={newPracticalStudentUid}
+                        onChange={(e) => setNewPracticalStudentUid(e.target.value)}
+                        style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
+                      >
+                        {courseApprovedStudents.map((st) => (
+                          <option key={st.studentUid} value={st.studentUid}>
+                            {st.studentName} ({st.university} - {st.studentEmail})
+                          </option>
                         ))}
-                      </div>
-                    )}
+                      </select>
+                    </div>
 
-                    {/* 3. الامتحانات والاختبارات داخل هذا المديول */}
-                    {mod.exams && mod.exams.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
-                        <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                          🏆 الاختبارات والتقييمات ({mod.exams.length}):
-                        </span>
-                        {mod.exams.map((ex) => (
-                          <div
-                            key={ex.id}
-                            style={{
-                              padding: '0.65rem 0.85rem',
-                              background: 'var(--bg-card)',
-                              border: '1px solid var(--border-color)',
-                              borderRadius: 'var(--radius-sm)',
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              flexWrap: 'wrap',
-                              gap: '0.5rem',
-                              borderRight: '3px solid var(--accent-gold)'
-                            }}
-                          >
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                              <Award size={16} color="var(--accent-gold)" />
-                              <div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                                  <strong style={{ fontSize: '0.88rem' }}>{ex.title}</strong>
-                                  <span className="badge badge-gold" style={{ fontSize: '0.72rem' }}>
-                                    {ex.examType === 'quiz' ? 'كويز سريع' : ex.examType === 'theory' ? 'نظري Mid-Term' : 'امتحان شامل'}
-                                  </span>
-                                </div>
-                                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                                  المدة: {ex.durationMinutes} دقيقة • الدرجة: {ex.maxScore} نقطة • الأسئلة: {ex.questions?.length || 0} أسئلة
-                                </span>
-                              </div>
-                            </div>
+                    <div style={{ marginBottom: '1rem' }}>
+                      <label htmlFor="new-practical-score" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        الدرجة المرصودة (من 50):
+                      </label>
+                      <input
+                        id="new-practical-score"
+                        name="newPracticalScore"
+                        type="number"
+                        min={0}
+                        max={50}
+                        value={newPracticalScore}
+                        onChange={(e) => setNewPracticalScore(Number(e.target.value))}
+                        style={{ width: '130px', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.2rem', fontWeight: 800, textAlign: 'center' }}
+                      />
+                    </div>
 
-                            <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
-                              <button
-                                onClick={() => setExamSummaryModal(ex)}
-                                className="btn btn-outline"
-                                style={{ fontSize: '0.75rem', padding: '0.25rem 0.55rem' }}
-                                title="معاينة تفاصيل وأسئلة الاختبار"
-                              >
-                                <Eye size={12} />
-                                <span>معاينة</span>
-                              </button>
-                              <button
-                                onClick={() => handleDeleteExam(mod.id, ex.id, ex.title)}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.25rem 0.45rem', color: '#ef4444' }}
-                                title="حذف هذا الاختبار"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <div style={{ marginBottom: '1.5rem' }}>
+                      <label htmlFor="new-practical-notes" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
+                        الملاحظات الأكاديمية:
+                      </label>
+                      <input
+                        id="new-practical-notes"
+                        name="newPracticalNotes"
+                        type="text"
+                        value={newPracticalNotes}
+                        onChange={(e) => setNewPracticalNotes(e.target.value)}
+                        placeholder="مثال: أداء ممتاز، دقة في تطبيق منهجية البحث"
+                        style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
+                      />
+                    </div>
 
-                    {/* إذا كانت الوحدة فارغة تماماً */}
-                    {(!mod.lessons || mod.lessons.length === 0) &&
-                     (!mod.assignments || mod.assignments.length === 0) &&
-                     (!mod.exams || mod.exams.length === 0) && (
-                      <div style={{ padding: '1.25rem', textAlign: 'center', background: 'var(--bg-card)', borderRadius: 'var(--radius-sm)', border: '1px dashed var(--border-color)', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-                        الوحدة فارغة حالياً. استخدم أزرار <strong>(+ درس)</strong> أو <strong>(+ تكليف)</strong> أو <strong>(+ اختبار)</strong> بالأعلى لإضافة محتوى إليها.
-                      </div>
-                    )}
+                    <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+                      <button onClick={() => setIsAddPracticalModalOpen(false)} className="btn btn-outline">
+                        إلغاء
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (!newPracticalStudentUid) return;
+                          const selectedStudentObj = courseApprovedStudents.find(s => s.studentUid === newPracticalStudentUid);
+                          const sName = selectedStudentObj?.studentName || newPracticalStudentUid;
+
+                          if (onUpdatePracticalGrade) {
+                            onUpdatePracticalGrade(newPracticalStudentUid, newPracticalScore, newPracticalNotes);
+                          } else {
+                            setLocalPracticalGrades((prev) => ({
+                              ...prev,
+                              [newPracticalStudentUid]: {
+                                score: newPracticalScore,
+                                notes: newPracticalNotes,
+                              }
+                            }));
+                            // حفظ الدرجة العملية في Firebase عند التشغيل المستقل
+                            if (currentCourse?.id) {
+                              fbSavePracticalGrade(newPracticalStudentUid, currentCourse.id, newPracticalScore, newPracticalNotes, 'المدرس الأكاديمي')
+                                .then(() => showSuccess('تم تثبيت الدرجة العملية بنجاح.'))
+                                .catch(() => showError('تعذر حفظ الدرجة العملية في الخادم السحابي.'));
+                            }
+                          }
+
+                          if (onLogAudit) {
+                            onLogAudit(
+                              'رصد درجة امتحان عملي حضوري',
+                              `رصد درجة الطالب (${sName}): ${newPracticalScore}/50`
+                            );
+                          }
+
+                          setIsAddPracticalModalOpen(false);
+                        }}
+                        className="btn btn-primary"
+                      >
+                        <Save size={15} />
+                        <span>تثبيت الدرجة</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 4. تبويب الامتحان العملي الحضوري */}
-      {activeTab === 'practical' && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-                رصد وتعديل الامتحان العملي الحضوري بالجامعة
-              </h2>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                رصد درجات الامتحان العملي الحضوري المنعقد في المعمل المركزي (من 50 درجة).
-              </p>
+              )}
             </div>
-            {courseApprovedStudents.length > 0 && (
-              <button
-                onClick={() => {
-                  setNewPracticalStudentUid(courseApprovedStudents[0]?.studentUid || '');
-                  setNewPracticalScore(40);
-                  setNewPracticalNotes('أداء متميز في الاختبار العملي الحضوري');
-                  setIsAddPracticalModalOpen(true);
-                }}
-                className="btn btn-primary"
-                style={{ fontSize: '0.85rem', padding: '0.45rem 0.95rem' }}
-              >
-                <Plus size={15} />
-                <span>رصد درجة عملي لطالب جديد</span>
-              </button>
-            )}
-          </div>
+          )}
 
-          {courseApprovedStudents.length === 0 ? (
-            <div style={{
-              textAlign: 'center',
-              padding: '3rem 1.5rem',
-              background: 'var(--bg-main)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px dashed var(--border-color)',
-            }}>
-              <GraduationCap size={44} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-                لا يوجد طلاب مسجلون رسمياً في هذا المقرر بعد
-              </h3>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
-                بمجرد تقديم الطلاب لطلبات الالتحاق واعتمادها من قبل الإدارة الأكاديمية، سيظهرون تلقائياً هنا لرصد درجات الامتحان العملي وتثبيتها في سجلاتهم.
-              </p>
-            </div>
-          ) : (
-            <div className="table-responsive">
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
-                    <th style={{ padding: '0.85rem' }}>اسم الطالب والبيانات الأكاديمية</th>
-                    <th style={{ padding: '0.85rem' }}>تاريخ القبول</th>
-                    <th style={{ padding: '0.85rem' }}>الدرجة المرصودة (من 50)</th>
-                    <th style={{ padding: '0.85rem' }}>الملاحظات الأكاديمية</th>
-                    <th style={{ padding: '0.85rem' }}>الإجراء</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {courseApprovedStudents.map((st) => {
-                    const gradeInfo = practicalGrades[st.studentUid] || practicalGrades[st.id];
-                    const isGraded = gradeInfo && gradeInfo.score !== undefined;
-                    return (
-                      <tr key={st.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                        <td style={{ padding: '0.85rem' }}>
-                          <strong style={{ display: 'block', color: 'var(--text-main)' }}>{st.studentName}</strong>
-                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                            {st.university} {st.specialty ? `• ${st.specialty}` : ''}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
-                            {st.studentEmail}
-                          </div>
-                        </td>
-                        <td style={{ padding: '0.85rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                          {st.requestedAt || '—'}
-                        </td>
-                        <td style={{ padding: '0.85rem' }}>
-                          {isGraded ? (
-                            <span style={{ fontSize: '1.15rem', fontWeight: 900, color: 'var(--primary-700)' }}>
-                              {gradeInfo.score} / 50
-                            </span>
-                          ) : (
-                            <span className="badge badge-subtle" style={{ fontSize: '0.78rem' }}>
-                              لم يُرصد بعد
-                            </span>
-                          )}
-                        </td>
-                        <td style={{ padding: '0.85rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-                          {gradeInfo?.notes || '—'}
-                        </td>
-                        <td style={{ padding: '0.85rem' }}>
-                          <button
-                            onClick={() => setSelectedPracticalStudent({
-                              id: st.studentUid,
-                              name: st.studentName,
-                              score: gradeInfo?.score !== undefined ? gradeInfo.score : 40,
-                              notes: gradeInfo?.notes || 'أداء متميز في اختبار تحليل البيانات الإحصائية الحضوري',
-                            })}
-                            className="btn btn-outline"
-                            style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-                          >
-                            <Edit3 size={13} />
-                            <span>{isGraded ? 'تعديل الدرجة' : 'رصد الدرجة'}</span>
-                          </button>
-                        </td>
+          {/* 5. تبويب متابعة تقدم الطلاب (Student Progress Tracker) */}
+          {activeTab === 'progress' && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                    لوحة متابعة التقدم الأكاديمي للطلاب (Student Progress Tracker)
+                  </h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    متابعة دقيقة لنسبة مشاهدة المحاضرات، تسليمات التكليفات، درجات الاختبارات والامتحان العملي لكل طالب مسجل.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="badge badge-primary">
+                    👥 المسجلون: {courseApprovedStudents.length}
+                  </span>
+                  <span className="badge badge-emerald">
+                    📚 المحاضرات: {curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) || currentCourse?.totalLessonsCount || 0}
+                  </span>
+                  {courseApprovedStudents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportGradesCSV}
+                      className="btn btn-outline"
+                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                    >
+                      <Download size={14} />
+                      <span>تصدير الدرجات (CSV)</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {courseApprovedStudents.length === 0 ? (
+                <div style={{
+                  textAlign: 'center',
+                  padding: '3rem 1.5rem',
+                  background: 'var(--bg-main)',
+                  borderRadius: 'var(--radius-md)',
+                  border: '1px dashed var(--border-color)',
+                }}>
+                  <Award size={44} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
+                  <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
+                    لا يوجد طلاب ملتحقون بهذا المقرر حالياً
+                  </h3>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
+                    عند قبول انضمام أي طالب للكورس، سيظهر تقدمه الأكاديمي هنا تلقائياً لتمكين المشرف من متابعة مساره لحظة بلحظة.
+                  </p>
+                </div>
+              ) : (
+                <div className="table-responsive">
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
+                    <thead>
+                      <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
+                        <th style={{ padding: '0.85rem' }}>الطالب والبيانات الجامعية</th>
+                        <th style={{ padding: '0.85rem' }}>مشاهدة الدروس والمحاضرات</th>
+                        <th style={{ padding: '0.85rem' }}>التكليفات الدراسية</th>
+                        <th style={{ padding: '0.85rem' }}>الاختبارات النظرية</th>
+                        <th style={{ padding: '0.85rem' }}>الامتحان العملي (50)</th>
+                        <th style={{ padding: '0.85rem' }}>الحالة الأكاديمية</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    </thead>
+                    <tbody>
+                      {courseApprovedStudents.map((st) => {
+                        const {
+                          totalLessons,
+                          completedLessonsCount,
+                          lessonsPercent,
+                          remainingLessons,
+                          stSubmissions,
+                          gradedSubmissions,
+                          totalAssigScore,
+                          totalCurriculumAssignments,
+                          stExams,
+                          examScore,
+                          totalCurriculumExams,
+                          practicalScore,
+                          hasPractical,
+                          totalCumulative,
+                          isPassing,
+                        } = getStudentCourseMetrics(st);
+
+                        return (
+                          <tr key={st.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                            <td style={{ padding: '0.85rem' }}>
+                              <strong style={{ display: 'block', color: 'var(--text-main)' }}>{st.studentName}</strong>
+                              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                                {st.university} {st.specialty ? `• ${st.specialty}` : ''}
+                              </div>
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
+                                {st.studentEmail}
+                              </div>
+                            </td>
+
+                            {/* مشاهدة الدروس */}
+                            <td style={{ padding: '0.85rem', minWidth: '150px' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.25rem' }}>
+                                <span>{completedLessonsCount} / {totalLessons} درس</span>
+                                <span>{lessonsPercent}%</span>
+                              </div>
+                              <div style={{ width: '100%', height: '6px', background: 'var(--bg-main)', borderRadius: '3px', overflow: 'hidden' }}>
+                                <div style={{ width: `${lessonsPercent}%`, height: '100%', background: 'var(--primary-600)', transition: 'width 0.3s' }} />
+                              </div>
+                              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                                {remainingLessons === 0 ? '✓ أتم جميع المحاضرات' : `متبقي: ${remainingLessons} درس`}
+                              </div>
+                            </td>
+
+                            {/* التكليفات */}
+                            <td style={{ padding: '0.85rem', fontSize: '0.82rem' }}>
+                              <div>
+                                <strong>{stSubmissions.length}</strong> من أصل {totalCurriculumAssignments} تكليفات
+                              </div>
+                              <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
+                                المصححة: {gradedSubmissions.length} ({totalAssigScore} درجة)
+                              </div>
+                            </td>
+
+                            {/* الاختبارات */}
+                            <td style={{ padding: '0.85rem', fontSize: '0.82rem' }}>
+                              <div>
+                                <strong>{stExams.length}</strong> من أصل {totalCurriculumExams} اختبار
+                              </div>
+                              <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
+                                الدرجة: {examScore !== undefined ? `${examScore} / 30` : 'لم يُقدم بعد'}
+                              </div>
+                            </td>
+
+                            {/* الامتحان العملي */}
+                            <td style={{ padding: '0.85rem' }}>
+                              {hasPractical ? (
+                                <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--primary-700)' }}>
+                                  {practicalScore} / 50
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    setSelectedPracticalStudent({
+                                      id: st.studentUid,
+                                      name: st.studentName,
+                                      score: 40,
+                                      notes: 'أداء متميز في الاختبار العملي الحضوري',
+                                    });
+                                  }}
+                                  className="btn btn-outline"
+                                  style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
+                                >
+                                  رصد الآن
+                                </button>
+                              )}
+                            </td>
+
+                            {/* الحالة والشهادة */}
+                            <td style={{ padding: '0.85rem' }}>
+                              {hasPractical && isPassing ? (
+                                <span className="badge badge-emerald" style={{ fontSize: '0.78rem' }}>
+                                  مؤهل للشهادة 🎓 ({totalCumulative}%)
+                                </span>
+                              ) : hasPractical ? (
+                                <span className="badge badge-gold" style={{ fontSize: '0.78rem' }}>
+                                  قيد المتابعة ({totalCumulative}%)
+                                </span>
+                              ) : (
+                                <span className="badge badge-subtle" style={{ fontSize: '0.78rem' }}>
+                                  قيد الدراسة ⏳
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
 
-          {/* نافذة تعديل أو رصد درجة الطالب العملي المحدد */}
-          {selectedPracticalStudent && (
-            <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
-                <button
-                  onClick={() => setSelectedPracticalStudent(null)}
-                  className="btn btn-ghost"
-                  style={{ position: 'absolute', top: '12px', left: '12px' }}
-                >
-                  ✕
-                </button>
-
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.4rem' }}>
-                  رصد وتعديل درجة الامتحان العملي: {selectedPracticalStudent.name}
-                </h3>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-                  الامتحان العملي الحضوري في المعمل المركزي
-                </p>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <label htmlFor="edit-practical-score" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    الدرجة المرصودة (من 50):
-                  </label>
-                  <input
-                    id="edit-practical-score"
-                    name="editPracticalScore"
-                    type="number"
-                    min={0}
-                    max={50}
-                    value={selectedPracticalStudent.score}
-                    onChange={(e) => setSelectedPracticalStudent({ ...selectedPracticalStudent, score: Number(e.target.value) })}
-                    style={{ width: '130px', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.2rem', fontWeight: 800, textAlign: 'center' }}
-                  />
+          {/* 6. تبويب: إدارة طلبات التسجيل في هذا الكورس */}
+          {activeTab === 'enrollments' && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+                <div>
+                  <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
+                    طلبات التسجيل في المقرر: {currentCourse?.title}
+                  </h2>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                    متابعة واعتماد طلبات الطلاب المتقدمين لهذا الكورس، مع إمكانية أرشفة أو حذف الطلبات المنتهية لتنظيم القوائم.
+                  </p>
                 </div>
-
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <label htmlFor="edit-practical-notes" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    الملاحظات الأكاديمية على أداء الطالب:
-                  </label>
-                  <input
-                    id="edit-practical-notes"
-                    name="editPracticalNotes"
-                    type="text"
-                    value={selectedPracticalStudent.notes}
-                    onChange={(e) => setSelectedPracticalStudent({ ...selectedPracticalStudent, notes: e.target.value })}
-                    style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-                  <button onClick={() => setSelectedPracticalStudent(null)} className="btn btn-outline">
-                    إلغاء
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (onUpdatePracticalGrade) {
-                        onUpdatePracticalGrade(selectedPracticalStudent.id, selectedPracticalStudent.score, selectedPracticalStudent.notes);
-                      } else {
-                        setLocalPracticalGrades((prev) => ({
-                          ...prev,
-                          [selectedPracticalStudent.id]: {
-                            score: selectedPracticalStudent.score,
-                            notes: selectedPracticalStudent.notes,
-                          }
-                        }));
-                      }
-                      // حفظ الدرجة العملية في Firebase
-                      if (currentCourse?.id) {
-                        fbSavePracticalGrade(selectedPracticalStudent.id, currentCourse.id, selectedPracticalStudent.score, selectedPracticalStudent.notes, 'المدرس الأكاديمي').catch(() => {});
-                      }
-
-                      if (onLogAudit) {
-                        onLogAudit(
-                          'رصد/تعديل درجة الامتحان العملي الحضوري',
-                          `رصد درجة الطالب (${selectedPracticalStudent.name}): ${selectedPracticalStudent.score}/50. الملاحظات: ${selectedPracticalStudent.notes}`
-                        );
-                      }
-
-                      setSelectedPracticalStudent(null);
-                    }}
-                    className="btn btn-primary"
-                  >
-                    <Save size={15} />
-                    <span>حفظ وتثبيت الدرجة</span>
-                  </button>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="badge badge-gold">
+                    {courseEnrollments.filter((e) => e.status === 'pending').length} بانتظار القبول
+                  </span>
+                  {onArchiveAllProcessed && currentCourse && (
+                    <button
+                      onClick={() => {
+                        setConfirmState({
+                          isOpen: true,
+                          title: 'أرشفة كافة الطلبات المعالجة',
+                          message: 'هل تريد أرشفة كافة طلبات الكورس المنتهية (المقبولة والمرفوضة) ونقلها إلى سجل الأرشيف؟',
+                          confirmLabel: 'تأكيد الأرشفة',
+                          variant: 'warning',
+                          onConfirm: () => onArchiveAllProcessed(currentCourse.id),
+                        });
+                      }}
+                      className="btn btn-outline"
+                      style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
+                    >
+                      <Archive size={14} />
+                      <span>أرشفة طلبات الكورس المنتهية</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
-          )}
 
-          {/* نافذة رصد درجة عملي جديدة لطالب */}
-          {isAddPracticalModalOpen && (
-            <div className="modal-overlay">
-              <div className="modal-content" style={{ maxWidth: 'min(520px, 95vw)', width: '100%', position: 'relative' }}>
-                <button
-                  onClick={() => setIsAddPracticalModalOpen(false)}
-                  className="btn btn-ghost"
-                  style={{ position: 'absolute', top: '12px', left: '12px' }}
-                >
-                  ✕
-                </button>
-
-                <h3 style={{ fontSize: '1.2rem', fontWeight: 800, marginBottom: '0.4rem' }}>
-                  رصد درجة امتحان عملي لطالب
-                </h3>
-                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-                  اختر طالباً من المسجلين في المقرر وأدخل درجته وملاحظاته.
-                </p>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <label htmlFor="select-practical-student" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    اختر الطالب:
-                  </label>
-                  <select
-                    id="select-practical-student"
-                    name="practicalStudentUid"
-                    value={newPracticalStudentUid}
-                    onChange={(e) => setNewPracticalStudentUid(e.target.value)}
-                    style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
-                  >
-                    {courseApprovedStudents.map((st) => (
-                      <option key={st.studentUid} value={st.studentUid}>
-                        {st.studentName} ({st.university} - {st.studentEmail})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div style={{ marginBottom: '1rem' }}>
-                  <label htmlFor="new-practical-score" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    الدرجة المرصودة (من 50):
-                  </label>
+              {/* شريط البحث وفلاتر تصنيف الطلبات */}
+              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+                <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: '320px' }}>
+                  <Search size={15} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
                   <input
-                    id="new-practical-score"
-                    name="newPracticalScore"
-                    type="number"
-                    min={0}
-                    max={50}
-                    value={newPracticalScore}
-                    onChange={(e) => setNewPracticalScore(Number(e.target.value))}
-                    style={{ width: '130px', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '2px solid var(--primary-600)', background: 'var(--bg-main)', color: 'var(--text-main)', fontSize: '1.2rem', fontWeight: 800, textAlign: 'center' }}
-                  />
-                </div>
-
-                <div style={{ marginBottom: '1.5rem' }}>
-                  <label htmlFor="new-practical-notes" style={{ display: 'block', fontSize: '0.88rem', fontWeight: 700, marginBottom: '0.35rem' }}>
-                    الملاحظات الأكاديمية:
-                  </label>
-                  <input
-                    id="new-practical-notes"
-                    name="newPracticalNotes"
                     type="text"
-                    value={newPracticalNotes}
-                    onChange={(e) => setNewPracticalNotes(e.target.value)}
-                    placeholder="مثال: أداء ممتاز، دقة في تطبيق منهجية البحث"
-                    style={{ width: '100%', padding: '0.65rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
-                  <button onClick={() => setIsAddPracticalModalOpen(false)} className="btn btn-outline">
-                    إلغاء
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (!newPracticalStudentUid) return;
-                      const selectedStudentObj = courseApprovedStudents.find(s => s.studentUid === newPracticalStudentUid);
-                      const sName = selectedStudentObj?.studentName || newPracticalStudentUid;
-
-                      if (onUpdatePracticalGrade) {
-                        onUpdatePracticalGrade(newPracticalStudentUid, newPracticalScore, newPracticalNotes);
-                      } else {
-                        setLocalPracticalGrades((prev) => ({
-                          ...prev,
-                          [newPracticalStudentUid]: {
-                            score: newPracticalScore,
-                            notes: newPracticalNotes,
-                          }
-                        }));
-                      }
-                      // حفظ الدرجة العملية في Firebase
-                      if (currentCourse?.id) {
-                        fbSavePracticalGrade(newPracticalStudentUid, currentCourse.id, newPracticalScore, newPracticalNotes, 'المدرس الأكاديمي').catch(() => {});
-                      }
-
-                      if (onLogAudit) {
-                        onLogAudit(
-                          'رصد درجة امتحان عملي حضوري',
-                          `رصد درجة الطالب (${sName}): ${newPracticalScore}/50`
-                        );
-                      }
-
-                      setIsAddPracticalModalOpen(false);
+                    value={courseEnrollSearch}
+                    onChange={(e) => {
+                      setCourseEnrollSearch(e.target.value);
+                      setEnrollPage(1);
                     }}
-                    className="btn btn-primary"
-                  >
-                    <Save size={15} />
-                    <span>تثبيت الدرجة</span>
-                  </button>
+                    placeholder="ابحث باسم الطالب، البريد أو الجامعة..."
+                    style={{ width: '100%', padding: '0.5rem 2.2rem 0.5rem 0.75rem', borderRadius: 'var(--radius-md)' }}
+                  />
                 </div>
               </div>
-            </div>
-          )}
-        </div>
-      )}
 
-      {/* 5. تبويب متابعة تقدم الطلاب (Student Progress Tracker) */}
-      {activeTab === 'progress' && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-                لوحة متابعة التقدم الأكاديمي للطلاب (Student Progress Tracker)
-              </h2>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                متابعة دقيقة لنسبة مشاهدة المحاضرات، تسليمات التكليفات، درجات الاختبارات والامتحان العملي لكل طالب مسجل.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="badge badge-primary">
-                👥 المسجلون: {courseApprovedStudents.length}
-              </span>
-              <span className="badge badge-emerald">
-                📚 المحاضرات: {curriculum.modules.reduce((acc, m) => acc + (m.lessons?.length || 0), 0) || currentCourse?.totalLessonsCount || 0}
-              </span>
-              {courseApprovedStudents.length > 0 && (
+              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
                 <button
-                  type="button"
-                  onClick={handleExportGradesCSV}
-                  className="btn btn-outline"
+                  onClick={() => { setEnrollFilter('active'); setEnrollPage(1); }}
+                  className={`btn ${enrollFilter === 'active' ? 'btn-primary' : 'btn-outline'}`}
                   style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
                 >
-                  <Download size={14} />
-                  <span>تصدير الدرجات (CSV)</span>
+                  الطلبات النشطة ({courseEnrollments.filter((e) => e.status !== 'archived').length})
                 </button>
-              )}
-            </div>
-          </div>
+                <button
+                  onClick={() => setEnrollFilter('pending')}
+                  className={`btn ${enrollFilter === 'pending' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  قيد المراجعة ({courseEnrollments.filter((e) => e.status === 'pending').length})
+                </button>
+                <button
+                  onClick={() => setEnrollFilter('approved')}
+                  className={`btn ${enrollFilter === 'approved' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  المقبولون ({courseEnrollments.filter((e) => e.status === 'approved').length})
+                </button>
+                <button
+                  onClick={() => setEnrollFilter('rejected')}
+                  className={`btn ${enrollFilter === 'rejected' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  المرفوضون ({courseEnrollments.filter((e) => e.status === 'rejected').length})
+                </button>
+                <button
+                  onClick={() => setEnrollFilter('archived')}
+                  className={`btn ${enrollFilter === 'archived' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  الأرشيف ({courseEnrollments.filter((e) => e.status === 'archived').length})
+                </button>
+                <button
+                  onClick={() => setEnrollFilter('all')}
+                  className={`btn ${enrollFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
+                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                >
+                  الكل ({courseEnrollments.length})
+                </button>
+              </div>
 
-          {courseApprovedStudents.length === 0 ? (
-            <div style={{
-              textAlign: 'center',
-              padding: '3rem 1.5rem',
-              background: 'var(--bg-main)',
-              borderRadius: 'var(--radius-md)',
-              border: '1px dashed var(--border-color)',
-            }}>
-              <Award size={44} color="var(--primary-600)" style={{ margin: '0 auto 1rem', opacity: 0.8 }} />
-              <h3 style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-                لا يوجد طلاب ملتحقون بهذا المقرر حالياً
-              </h3>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', maxWidth: 'min(480px, 100%)', margin: '0 auto', lineHeight: 1.6 }}>
-                عند قبول انضمام أي طالب للكورس، سيظهر تقدمه الأكاديمي هنا تلقائياً لتمكين المشرف من متابعة مساره لحظة بلحظة.
-              </p>
-            </div>
-          ) : (
-            <div className="table-responsive">
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.88rem' }}>
-                <thead>
-                  <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
-                    <th style={{ padding: '0.85rem' }}>الطالب والبيانات الجامعية</th>
-                    <th style={{ padding: '0.85rem' }}>مشاهدة الدروس والمحاضرات</th>
-                    <th style={{ padding: '0.85rem' }}>التكليفات الدراسية</th>
-                    <th style={{ padding: '0.85rem' }}>الاختبارات النظرية</th>
-                    <th style={{ padding: '0.85rem' }}>الامتحان العملي (50)</th>
-                    <th style={{ padding: '0.85rem' }}>الحالة الأكاديمية</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {courseApprovedStudents.map((st) => {
-                    const {
-                      totalLessons,
-                      completedLessonsCount,
-                      lessonsPercent,
-                      remainingLessons,
-                      stSubmissions,
-                      gradedSubmissions,
-                      totalAssigScore,
-                      totalCurriculumAssignments,
-                      stExams,
-                      examScore,
-                      totalCurriculumExams,
-                      practicalScore,
-                      hasPractical,
-                      totalCumulative,
-                      isPassing,
-                    } = getStudentCourseMetrics(st);
-
-                    return (
-                      <tr key={st.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                        <td style={{ padding: '0.85rem' }}>
-                          <strong style={{ display: 'block', color: 'var(--text-main)' }}>{st.studentName}</strong>
-                          <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                            {st.university} {st.specialty ? `• ${st.specialty}` : ''}
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
-                            {st.studentEmail}
-                          </div>
-                        </td>
-
-                        {/* مشاهدة الدروس */}
-                        <td style={{ padding: '0.85rem', minWidth: '150px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.25rem' }}>
-                            <span>{completedLessonsCount} / {totalLessons} درس</span>
-                            <span>{lessonsPercent}%</span>
-                          </div>
-                          <div style={{ width: '100%', height: '6px', background: 'var(--bg-main)', borderRadius: '3px', overflow: 'hidden' }}>
-                            <div style={{ width: `${lessonsPercent}%`, height: '100%', background: 'var(--primary-600)', transition: 'width 0.3s' }} />
-                          </div>
-                          <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                            {remainingLessons === 0 ? '✓ أتم جميع المحاضرات' : `متبقي: ${remainingLessons} درس`}
-                          </div>
-                        </td>
-
-                        {/* التكليفات */}
-                        <td style={{ padding: '0.85rem', fontSize: '0.82rem' }}>
-                          <div>
-                            <strong>{stSubmissions.length}</strong> من أصل {totalCurriculumAssignments} تكليفات
-                          </div>
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
-                            المصححة: {gradedSubmissions.length} ({totalAssigScore} درجة)
-                          </div>
-                        </td>
-
-                        {/* الاختبارات */}
-                        <td style={{ padding: '0.85rem', fontSize: '0.82rem' }}>
-                          <div>
-                            <strong>{stExams.length}</strong> من أصل {totalCurriculumExams} اختبار
-                          </div>
-                          <div style={{ color: 'var(--text-muted)', fontSize: '0.76rem', marginTop: '0.15rem' }}>
-                            الدرجة: {examScore !== undefined ? `${examScore} درجة` : 'لم يُقدم بعد'}
-                          </div>
-                        </td>
-
-                        {/* الامتحان العملي */}
-                        <td style={{ padding: '0.85rem' }}>
-                          {hasPractical ? (
-                            <span style={{ fontSize: '1rem', fontWeight: 800, color: 'var(--primary-700)' }}>
-                              {practicalScore} / 50
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                setSelectedPracticalStudent({
-                                  id: st.studentUid,
-                                  name: st.studentName,
-                                  score: 40,
-                                  notes: 'أداء متميز في الاختبار العملي الحضوري',
-                                });
-                              }}
-                              className="btn btn-outline"
-                              style={{ fontSize: '0.75rem', padding: '0.25rem 0.6rem' }}
-                            >
-                              رصد الآن
-                            </button>
-                          )}
-                        </td>
-
-                        {/* الحالة والشهادة */}
-                        <td style={{ padding: '0.85rem' }}>
-                          {hasPractical && isPassing ? (
-                            <span className="badge badge-emerald" style={{ fontSize: '0.78rem' }}>
-                              مؤهل للشهادة 🎓 ({totalCumulative}%)
-                            </span>
-                          ) : hasPractical ? (
-                            <span className="badge badge-gold" style={{ fontSize: '0.78rem' }}>
-                              قيد المتابعة ({totalCumulative}%)
-                            </span>
-                          ) : (
-                            <span className="badge badge-subtle" style={{ fontSize: '0.78rem' }}>
-                              قيد الدراسة ⏳
-                            </span>
-                          )}
+              <div className="table-responsive">
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.9rem' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
+                      <th style={{ padding: '0.85rem' }}>اسم الطالب</th>
+                      <th style={{ padding: '0.85rem' }}>الجامعة والتخصص</th>
+                      <th style={{ padding: '0.85rem' }}>المستوى</th>
+                      <th style={{ padding: '0.85rem' }}>تاريخ الطلب</th>
+                      <th style={{ padding: '0.85rem' }}>الحالة</th>
+                      <th style={{ padding: '0.85rem' }}>الإجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredCourseEnrollments.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
+                          لا توجد طلبات تسجيل مطابقة لهذا الفلتر في هذا المقرر
                         </td>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                    ) : (
+                      filteredCourseEnrollments.slice((enrollPage - 1) * INSTRUCTOR_PAGE_SIZE, enrollPage * INSTRUCTOR_PAGE_SIZE).map((enr) => (
+                        <tr key={enr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                          <td style={{ padding: '0.85rem' }}>
+                            <strong style={{ display: 'block', color: 'var(--text-main)' }}>{enr.studentName}</strong>
+                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{enr.studentEmail}</span>
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            <strong style={{ display: 'block' }}>{enr.university}</strong>
+                            <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{enr.specialty}</span>
+                          </td>
+                          <td style={{ padding: '0.85rem', fontSize: '0.85rem' }}>
+                            {enr.academicLevel}
+                          </td>
+                          <td style={{ padding: '0.85rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                            {enr.requestedAt}
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            {enr.status === 'approved' && <span className="badge badge-emerald">مقبول ومسجل ✓</span>}
+                            {enr.status === 'rejected' && <span className="badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>مرفوض</span>}
+                            {enr.status === 'pending' && <span className="badge badge-gold">معلق (Pending)</span>}
+                            {enr.status === 'archived' && <span className="badge" style={{ background: '#f1f5f9', color: '#64748b' }}>مؤرشف 📦</span>}
+                          </td>
+                          <td style={{ padding: '0.85rem' }}>
+                            {enr.status === 'pending' ? (
+                              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                                {onApproveEnrollment && (
+                                  <button
+                                    onClick={() => {
+                                      onApproveEnrollment(enr.id);
+                                      if (onLogAudit) onLogAudit('قبول طالب', `تم قبول التحاق الطالب (${enr.studentName}) في المقرر`);
+                                    }}
+                                    className="btn btn-accent"
+                                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem' }}
+                                  >
+                                    <Check size={14} />
+                                    <span>قبول</span>
+                                  </button>
+                                )}
+                                {onRejectEnrollment && (
+                                  <button
+                                    onClick={() => {
+                                      onRejectEnrollment(enr.id);
+                                      if (onLogAudit) onLogAudit('رفض طالب', `تم رفض التحاق الطالب (${enr.studentName}) في المقرر`);
+                                    }}
+                                    className="btn btn-outline"
+                                    style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem', color: '#ef4444' }}
+                                  >
+                                    <X size={14} />
+                                    <span>رفض</span>
+                                  </button>
+                                )}
+                                {onDeleteEnrollment && (
+                                  <button
+                                    onClick={() => {
+                                      setConfirmState({
+                                        isOpen: true,
+                                        title: 'تأكيد حذف طلب الالتحاق',
+                                        message: `هل أنت متأكد من حذف طلب الطالب (${enr.studentName}) نهائياً؟`,
+                                        confirmLabel: 'حذف نهائي',
+                                        variant: 'danger',
+                                        onConfirm: () => onDeleteEnrollment(enr.id),
+                                      });
+                                    }}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.35rem', color: '#ef4444' }}
+                                    title="حذف الطلب نهائياً"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
+                              </div>
+                            ) : enr.status === 'archived' ? (
+                              <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                                {onApproveEnrollment && (
+                                  <button
+                                    onClick={() => onApproveEnrollment(enr.id)}
+                                    className="btn btn-outline"
+                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem' }}
+                                    title="استعادة للنشط"
+                                  >
+                                    <RotateCcw size={13} />
+                                    <span>استعادة</span>
+                                  </button>
+                                )}
+                                {onDeleteEnrollment && (
+                                  <button
+                                    onClick={() => {
+                                      setConfirmState({
+                                        isOpen: true,
+                                        title: 'تأكيد حذف الطلب من الأرشيف',
+                                        message: `هل أنت متأكد من حذف طلب الطالب (${enr.studentName}) نهائياً من الأرشيف؟`,
+                                        confirmLabel: 'حذف نهائي',
+                                        variant: 'danger',
+                                        onConfirm: () => onDeleteEnrollment(enr.id),
+                                      });
+                                    }}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.3rem', color: '#ef4444' }}
+                                    title="حذف نهائي"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                {enr.status === 'rejected' && onApproveEnrollment ? (
+                                  <button
+                                    onClick={() => onApproveEnrollment(enr.id)}
+                                    className="btn btn-outline"
+                                    style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem', color: 'var(--accent-emerald)', borderColor: 'var(--accent-emerald)' }}
+                                    title="إعادة قبول الطالب"
+                                  >
+                                    <Check size={13} />
+                                    <span>إعادة قبول</span>
+                                  </button>
+                                ) : onRejectEnrollment ? (
+                                  <button
+                                    onClick={() => onRejectEnrollment(enr.id)}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.2rem 0.45rem', fontSize: '0.75rem', color: '#ef4444' }}
+                                    title="إلغاء الاعتماد وتحويله لمرفوض"
+                                  >
+                                    إلغاء
+                                  </button>
+                                ) : null}
+                                {onArchiveEnrollment && (
+                                  <button
+                                    onClick={() => onArchiveEnrollment(enr.id)}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}
+                                    title="أرشفة الطلب"
+                                  >
+                                    <Archive size={13} />
+                                    <span>أرشفة</span>
+                                  </button>
+                                )}
+                                {onDeleteEnrollment && (
+                                  <button
+                                    onClick={() => {
+                                      setConfirmState({
+                                        isOpen: true,
+                                        title: 'تأكيد حذف طلب الالتحاق',
+                                        message: `هل أنت متأكد من حذف طلب الطالب (${enr.studentName}) نهائياً؟`,
+                                        confirmLabel: 'حذف نهائي',
+                                        variant: 'danger',
+                                        onConfirm: () => onDeleteEnrollment(enr.id),
+                                      });
+                                    }}
+                                    className="btn btn-ghost"
+                                    style={{ padding: '0.25rem', color: '#ef4444' }}
+                                    title="حذف الطلب نهائياً"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                currentPage={enrollPage}
+                totalItems={filteredCourseEnrollments.length}
+                pageSize={INSTRUCTOR_PAGE_SIZE}
+                onPageChange={setEnrollPage}
+              />
             </div>
           )}
-        </div>
-      )}
-
-      {/* 6. تبويب: إدارة طلبات التسجيل في هذا الكورس */}
-      {activeTab === 'enrollments' && (
-        <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.75rem' }}>
-            <div>
-              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0, color: 'var(--text-main)' }}>
-                طلبات التسجيل في المقرر: {currentCourse?.title}
-              </h2>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-                متابعة واعتماد طلبات الطلاب المتقدمين لهذا الكورس، مع إمكانية أرشفة أو حذف الطلبات المنتهية لتنظيم القوائم.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-              <span className="badge badge-gold">
-                {courseEnrollments.filter((e) => e.status === 'pending').length} بانتظار القبول
-              </span>
-              {onArchiveAllProcessed && currentCourse && (
-                <button
-                  onClick={() => {
-                    if (window.confirm('هل تريد أرشفة كافة طلبات الكورس المنتهية (المقبولة والمرفوضة) ونقلها إلى سجل الأرشيف؟')) {
-                      onArchiveAllProcessed(currentCourse.id);
-                    }
-                  }}
-                  className="btn btn-outline"
-                  style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                >
-                  <Archive size={14} />
-                  <span>أرشفة طلبات الكورس المنتهية</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* فلاتر تصنيف الطلبات */}
-          <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-            <button
-              onClick={() => setEnrollFilter('active')}
-              className={`btn ${enrollFilter === 'active' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              الطلبات النشطة ({courseEnrollments.filter((e) => e.status !== 'archived').length})
-            </button>
-            <button
-              onClick={() => setEnrollFilter('pending')}
-              className={`btn ${enrollFilter === 'pending' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              قيد المراجعة ({courseEnrollments.filter((e) => e.status === 'pending').length})
-            </button>
-            <button
-              onClick={() => setEnrollFilter('approved')}
-              className={`btn ${enrollFilter === 'approved' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              المقبولون ({courseEnrollments.filter((e) => e.status === 'approved').length})
-            </button>
-            <button
-              onClick={() => setEnrollFilter('rejected')}
-              className={`btn ${enrollFilter === 'rejected' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              المرفوضون ({courseEnrollments.filter((e) => e.status === 'rejected').length})
-            </button>
-            <button
-              onClick={() => setEnrollFilter('archived')}
-              className={`btn ${enrollFilter === 'archived' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              الأرشيف ({courseEnrollments.filter((e) => e.status === 'archived').length})
-            </button>
-            <button
-              onClick={() => setEnrollFilter('all')}
-              className={`btn ${enrollFilter === 'all' ? 'btn-primary' : 'btn-outline'}`}
-              style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
-            >
-              الكل ({courseEnrollments.length})
-            </button>
-          </div>
-
-          <div className="table-responsive">
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'right', fontSize: '0.9rem' }}>
-              <thead>
-                <tr style={{ background: 'var(--bg-subtle)', borderBottom: '2px solid var(--border-color)' }}>
-                  <th style={{ padding: '0.85rem' }}>اسم الطالب</th>
-                  <th style={{ padding: '0.85rem' }}>الجامعة والتخصص</th>
-                  <th style={{ padding: '0.85rem' }}>المستوى</th>
-                  <th style={{ padding: '0.85rem' }}>تاريخ الطلب</th>
-                  <th style={{ padding: '0.85rem' }}>الحالة</th>
-                  <th style={{ padding: '0.85rem' }}>الإجراءات</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredCourseEnrollments.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
-                      لا توجد طلبات تسجيل مطابقة لهذا الفلتر في هذا المقرر
-                    </td>
-                  </tr>
-                ) : (
-                  filteredCourseEnrollments.map((enr) => (
-                    <tr key={enr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
-                      <td style={{ padding: '0.85rem' }}>
-                        <strong style={{ display: 'block', color: 'var(--text-main)' }}>{enr.studentName}</strong>
-                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{enr.studentEmail}</span>
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
-                        <strong style={{ display: 'block' }}>{enr.university}</strong>
-                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{enr.specialty}</span>
-                      </td>
-                      <td style={{ padding: '0.85rem', fontSize: '0.85rem' }}>
-                        {enr.academicLevel}
-                      </td>
-                      <td style={{ padding: '0.85rem', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                        {enr.requestedAt}
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
-                        {enr.status === 'approved' && <span className="badge badge-emerald">مقبول ومسجل ✓</span>}
-                        {enr.status === 'rejected' && <span className="badge" style={{ background: '#fee2e2', color: '#b91c1c' }}>مرفوض</span>}
-                        {enr.status === 'pending' && <span className="badge badge-gold">معلق (Pending)</span>}
-                        {enr.status === 'archived' && <span className="badge" style={{ background: '#f1f5f9', color: '#64748b' }}>مؤرشف 📦</span>}
-                      </td>
-                      <td style={{ padding: '0.85rem' }}>
-                        {enr.status === 'pending' ? (
-                          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                            {onApproveEnrollment && (
-                              <button
-                                onClick={() => {
-                                  onApproveEnrollment(enr.id);
-                                  if (onLogAudit) onLogAudit('قبول طالب', `تم قبول التحاق الطالب (${enr.studentName}) في المقرر`);
-                                }}
-                                className="btn btn-accent"
-                                style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem' }}
-                              >
-                                <Check size={14} />
-                                <span>قبول</span>
-                              </button>
-                            )}
-                            {onRejectEnrollment && (
-                              <button
-                                onClick={() => {
-                                  onRejectEnrollment(enr.id);
-                                  if (onLogAudit) onLogAudit('رفض طالب', `تم رفض التحاق الطالب (${enr.studentName}) في المقرر`);
-                                }}
-                                className="btn btn-outline"
-                                style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem', color: '#ef4444' }}
-                              >
-                                <X size={14} />
-                                <span>رفض</span>
-                              </button>
-                            )}
-                            {onDeleteEnrollment && (
-                              <button
-                                onClick={() => {
-                                  if (window.confirm('هل أنت متأكد من حذف هذا الطلب نهائياً؟')) {
-                                    onDeleteEnrollment(enr.id);
-                                  }
-                                }}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.35rem', color: '#ef4444' }}
-                                title="حذف الطلب نهائياً"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        ) : enr.status === 'archived' ? (
-                          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                            {onApproveEnrollment && (
-                              <button
-                                onClick={() => onApproveEnrollment(enr.id)}
-                                className="btn btn-outline"
-                                style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem' }}
-                                title="استعادة للنشط"
-                              >
-                                <RotateCcw size={13} />
-                                <span>استعادة</span>
-                              </button>
-                            )}
-                            {onDeleteEnrollment && (
-                              <button
-                                onClick={() => {
-                                  if (window.confirm('هل أنت متأكد من حذف هذا الطلب نهائياً من الأرشيف؟')) {
-                                    onDeleteEnrollment(enr.id);
-                                  }
-                                }}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.3rem', color: '#ef4444' }}
-                                title="حذف نهائي"
-                              >
-                                <Trash2 size={15} />
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                            {enr.status === 'rejected' && onApproveEnrollment ? (
-                              <button
-                                onClick={() => onApproveEnrollment(enr.id)}
-                                className="btn btn-outline"
-                                style={{ padding: '0.3rem 0.6rem', fontSize: '0.78rem', color: 'var(--accent-emerald)', borderColor: 'var(--accent-emerald)' }}
-                                title="إعادة قبول الطالب"
-                              >
-                                <Check size={13} />
-                                <span>إعادة قبول</span>
-                              </button>
-                            ) : onRejectEnrollment ? (
-                              <button
-                                onClick={() => onRejectEnrollment(enr.id)}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.2rem 0.45rem', fontSize: '0.75rem', color: '#ef4444' }}
-                                title="إلغاء الاعتماد وتحويله لمرفوض"
-                              >
-                                إلغاء
-                              </button>
-                            ) : null}
-                            {onArchiveEnrollment && (
-                              <button
-                                onClick={() => onArchiveEnrollment(enr.id)}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.25rem 0.5rem', fontSize: '0.75rem', color: 'var(--text-muted)' }}
-                                title="أرشفة الطلب"
-                              >
-                                <Archive size={13} />
-                                <span>أرشفة</span>
-                              </button>
-                            )}
-                            {onDeleteEnrollment && (
-                              <button
-                                onClick={() => {
-                                  if (window.confirm('هل أنت متأكد من حذف هذا الطلب نهائياً؟')) {
-                                    onDeleteEnrollment(enr.id);
-                                  }
-                                }}
-                                className="btn btn-ghost"
-                                style={{ padding: '0.25rem', color: '#ef4444' }}
-                                title="حذف الطلب نهائياً"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
         </>
       )}
 
@@ -3244,15 +3454,15 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
               ) : (
                 <div>
                   <label htmlFor="new-lesson-audio" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, marginBottom: '0.25rem' }}>رابط التسجيل الصوتي من Google Drive أو ملف صوتي مباشر (MP3/WAV) *</label>
-                  <input 
+                  <input
                     id="new-lesson-audio"
                     name="newLessonAudio"
-                    type="url" 
-                    required 
-                    value={newLessonAudio} 
-                    onChange={(e) => setNewLessonAudio(e.target.value)} 
-                    placeholder="https://drive.google.com/file/d/... أو رابط ملف MP3" 
-                    style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }} 
+                    type="url"
+                    required
+                    value={newLessonAudio}
+                    onChange={(e) => setNewLessonAudio(e.target.value)}
+                    placeholder="https://drive.google.com/file/d/... أو رابط ملف MP3"
+                    style={{ width: '100%', padding: '0.6rem', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-color)', background: 'var(--bg-main)', color: 'var(--text-main)' }}
                   />
                   <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'block', marginTop: '0.25rem' }}>
                     💡 يدعم مشغل المنصة روابط Google Drive المباشرة (مع ضبط المشاركة على &quot;أي شخص لديه الرابط - مشاهد&quot;) وروابط ملفات الصوت المباشرة (MP3 / WAV / M4A).
@@ -3715,7 +3925,11 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
 
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '0.5rem' }}>
                           {(q.options || []).map((opt, optIdx) => {
-                            const isCorrect = optIdx === q.correctIndex;
+                            const resolvedCorrectIdx =
+                              typeof answerKeysMap?.[examSummaryModal.id]?.[q.id] === 'number'
+                                ? answerKeysMap[examSummaryModal.id][q.id]
+                                : q.correctIndex;
+                            const isCorrect = optIdx === resolvedCorrectIdx;
                             return (
                               <div
                                 key={optIdx}
@@ -3812,6 +4026,15 @@ export const InstructorDashboard: React.FC<InstructorDashboardProps> = ({
           }}
         />
       )}
+      <ConfirmModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        variant={confirmState.variant}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 };

@@ -1,32 +1,78 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
-import { CoursesPage } from './pages/CoursesPage';
-import { ResearchPage } from './pages/ResearchPage';
-import { AboutPage } from './pages/AboutPage';
-import { TestimonialsPage } from './pages/TestimonialsPage';
-import { ContactPage } from './pages/ContactPage';
-import { PoliciesPage } from './pages/PoliciesPage';
-import { LmsDashboardPreview } from './pages/LmsDashboardPreview';
 import { AuthModal } from './components/AuthModal';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { ProfileModal } from './components/ProfileModal';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { useToast } from './contexts/ToastContext';
 import { sendNotification } from './services/notificationService';
+import { saveExamAnswerKey } from './services/studentDataService';
+import { sanitizeCurriculumForStudent } from './utils/security';
 import { Course, ResearchPaper, UserRole } from './types';
 import { INITIAL_COURSES, INITIAL_RESEARCHES, INITIAL_CURRICULA, MockCourseCurriculum, MockPendingEnrollment, MockCertificateRequest } from './data/mockData';
-import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, ArrowRight, FileQuestion, Loader2 } from 'lucide-react';
 import { auth, db } from './services/firebaseConfig';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { doc, getDoc, collection, getDocs, updateDoc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, updateDoc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
+
+// التحميل الكسول للصفحات الفرعية وبوابة التعليم لتقليص الحزمة الابتدائية (Code Splitting)
+const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ default: m.CoursesPage })));
+const ResearchPage = lazy(() => import('./pages/ResearchPage').then((m) => ({ default: m.ResearchPage })));
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
+const TestimonialsPage = lazy(() => import('./pages/TestimonialsPage').then((m) => ({ default: m.TestimonialsPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const PoliciesPage = lazy(() => import('./pages/PoliciesPage').then((m) => ({ default: m.PoliciesPage })));
+const LmsDashboardPreview = lazy(() => import('./pages/LmsDashboardPreview').then((m) => ({ default: m.LmsDashboardPreview })));
+
+const TAB_TO_PATH: Record<string, string> = {
+  home: '/',
+  courses: '/courses',
+  research: '/research',
+  about: '/about',
+  testimonials: '/testimonials',
+  contact: '/contact',
+  policies: '/policies',
+  lms_dashboard: '/lms',
+};
+
+const getTabFromPath = (pathname: string): string => {
+  if (pathname === '/' || pathname === '') return 'home';
+  if (pathname.startsWith('/courses')) return 'courses';
+  if (pathname.startsWith('/research')) return 'research';
+  if (pathname.startsWith('/about')) return 'about';
+  if (pathname.startsWith('/testimonials')) return 'testimonials';
+  if (pathname.startsWith('/contact')) return 'contact';
+  if (pathname.startsWith('/policies')) return 'policies';
+  if (pathname.startsWith('/lms')) return 'lms_dashboard';
+  return 'not_found';
+};
 
 export const App: React.FC = () => {
-  const [currentTab, setCurrentTab] = useState<string>('home');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { showSuccess, showError, showWarning, showInfo } = useToast();
+  const currentTab = getTabFromPath(location.pathname);
+
+  const setCurrentTab = (tab: string) => {
+    const targetPath = TAB_TO_PATH[tab] || '/';
+    navigate(targetPath);
+  };
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
+
   const [isDark, setIsDark] = useState<boolean>(false);
   const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
   const [isVerifyCertOpen, setIsVerifyCertOpen] = useState<boolean>(false);
   const [verifyCertInitialCode, setVerifyCertInitialCode] = useState<string>('');
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isDataLoading, setIsDataLoading] = useState<boolean>(true);
   const [currentUser, setCurrentUser] = useState<{ uid?: string; name: string; role: UserRole; email: string } | null>(() => {
     try {
       const saved = localStorage.getItem('asira_current_user');
@@ -63,19 +109,30 @@ export const App: React.FC = () => {
             role = (data.role as UserRole) || 'student';
             displayName = data.displayName || displayName;
           }
-        } catch {
-          // fallback
-        }
-        setCurrentUser((prev) => {
-          if (prev && prev.uid === firebaseUser.uid && prev.role === role) return prev;
-          return {
+          setCurrentUser({
             uid: firebaseUser.uid,
             name: displayName,
             role,
             email: firebaseUser.email || '',
-          };
-        });
+          });
+        } catch {
+          // الحفاظ على الدور المخزن مؤقتاً فقط في حال انقطاع الشبكة
+          setCurrentUser((prev) => {
+            if (prev && prev.uid === firebaseUser.uid) {
+              return prev;
+            }
+            return {
+              uid: firebaseUser.uid,
+              name: displayName,
+              role,
+              email: firebaseUser.email || '',
+            };
+          });
+        }
+      } else {
+        setCurrentUser(null);
       }
+      setAuthReady(true);
     });
     return () => unsubscribe();
   }, []);
@@ -194,8 +251,10 @@ export const App: React.FC = () => {
         { role: nextRole, updatedAt: new Date().toISOString() },
         { merge: true }
       );
+      showSuccess('تم تحديث صلاحية المستخدم بنجاح.');
     } catch (err) {
       console.warn('[Users] Cloud role update warning:', err);
+      showError('تعذر حفظ تعديل الصلاحية في الخادم، يرجى المحاولة مجدداً.');
     }
   };
 
@@ -221,8 +280,10 @@ export const App: React.FC = () => {
         { accountStatus: nextStatus, updatedAt: new Date().toISOString() },
         { merge: true }
       );
+      showSuccess(nextStatus === 'active' ? 'تم تنشيط حساب المستخدم.' : 'تم تجميد حساب المستخدم.');
     } catch (err) {
       console.warn('[Users] Cloud status update warning:', err);
+      showError('تعذر تحديث حالة الحساب في الخادم.');
     }
   };
 
@@ -263,9 +324,9 @@ export const App: React.FC = () => {
       try {
         localStorage.setItem('asira_cert_requests', JSON.stringify(next));
       } catch {}
-      try {
-        setDoc(doc(db, 'certRequests', newReq.id), newReq, { merge: true });
-      } catch {}
+      setDoc(doc(db, 'certRequests', newReq.id), newReq, { merge: true })
+        .then(() => showSuccess('تم إرسال طلب الشهادة الأكاديمية وحفظه بنجاح.'))
+        .catch(() => showError('تعذر حفظ طلب الشهادة في الخادم السحابي.'));
       return next;
     });
   };
@@ -298,46 +359,46 @@ export const App: React.FC = () => {
       try {
         localStorage.setItem('asira_cert_requests', JSON.stringify(next));
       } catch {}
-      try {
-        setDoc(doc(db, 'certRequests', id), {
-          status,
-          ...(status === 'issued' ? { verificationCode: finalCode, issuedAt: issuedDate } : (code !== undefined ? { verificationCode: code } : {})),
-          ...(pdfUrl !== undefined ? { signedPdfUrl: pdfUrl } : {}),
-          ...(notes !== undefined ? { adminNotes: notes } : {}),
-        }, { merge: true });
+      setDoc(doc(db, 'certRequests', id), {
+        status,
+        ...(status === 'issued' ? { verificationCode: finalCode, issuedAt: issuedDate } : (code !== undefined ? { verificationCode: code } : {})),
+        ...(pdfUrl !== undefined ? { signedPdfUrl: pdfUrl } : {}),
+        ...(notes !== undefined ? { adminNotes: notes } : {}),
+      }, { merge: true })
+        .then(() => showSuccess('تم تحديث حالة الشهادة وحفظها في الخادم.'))
+        .catch(() => showError('تعذر تحديث حالة الشهادة في الخادم.'));
 
-        // نشر سجل التحقق العام في مجموعة certificates عند الإصدار النهائي
-        if (status === 'issued' && targetReq) {
-          setDoc(doc(db, 'certificates', id), {
-            certId: id,
-            studentUid: targetReq.studentUid,
-            studentName: targetReq.studentName,
-            courseId: targetReq.courseId,
-            courseTitle: targetReq.courseTitle,
-            issueDate: issuedDate,
-            status: 'issued',
-            verificationCode: finalCode,
-            signedPdfDriveUrl: finalPdfUrl,
-          }, { merge: true });
-        }
+      // نشر سجل التحقق العام في مجموعة certificates عند الإصدار النهائي
+      if (status === 'issued' && targetReq) {
+        setDoc(doc(db, 'certificates', id), {
+          certId: id,
+          studentUid: targetReq.studentUid,
+          studentName: targetReq.studentName,
+          courseId: targetReq.courseId,
+          courseTitle: targetReq.courseTitle,
+          issueDate: issuedDate,
+          status: 'issued',
+          verificationCode: finalCode,
+          signedPdfDriveUrl: finalPdfUrl,
+        }, { merge: true }).catch(() => showError('تعذر نشر سجل التحقق العام للشهادة.'));
+      }
 
-        // إرسال إشعار للطالب عند تحديث حالة الشهادة
-        if (targetReq?.studentUid && (status === 'issued' || status === 'processing' || status === 'rejected')) {
-          const title =
-            status === 'issued'
-              ? 'تم إصدار وتوقيع شهادتك الأكاديمية'
-              : status === 'processing'
-              ? 'جاري تجهيز وتدقيق شهادتك'
-              : 'تحديث بشأن طلب الشهادة الأكاديمية';
-          const msg =
-            status === 'issued'
-              ? `مبارك! تم إصدار شهادة مقرر "${targetReq.courseTitle}" برقم تحقق (${finalCode}) وهي متاحة الآن للتحميل.`
-              : status === 'processing'
-              ? `طلب الشهادة لمقرر "${targetReq.courseTitle}" قيد المراجعة والتوقيع حالياً.`
-              : `تم رفض طلب الشهادة لمقرر "${targetReq.courseTitle}": ${notes || 'يرجى مراجعة الإدارة الأكاديمية.'}`;
-          sendNotification(targetReq.studentUid, title, msg, 'certificate').catch(() => {});
-        }
-      } catch {}
+      // إرسال إشعار للطالب عند تحديث حالة الشهادة
+      if (targetReq?.studentUid && (status === 'issued' || status === 'processing' || status === 'rejected')) {
+        const title =
+          status === 'issued'
+            ? 'تم إصدار وتوقيع شهادتك الأكاديمية'
+            : status === 'processing'
+            ? 'جاري تجهيز وتدقيق شهادتك'
+            : 'تحديث بشأن طلب الشهادة الأكاديمية';
+        const msg =
+          status === 'issued'
+            ? `مبارك! تم إصدار شهادة مقرر "${targetReq.courseTitle}" برقم تحقق (${finalCode}) وهي متاحة الآن للتحميل.`
+            : status === 'processing'
+            ? `طلب الشهادة لمقرر "${targetReq.courseTitle}" قيد المراجعة والتوقيع حالياً.`
+            : `تم رفض طلب الشهادة لمقرر "${targetReq.courseTitle}": ${notes || 'يرجى مراجعة الإدارة الأكاديمية.'}`;
+        sendNotification(targetReq.studentUid, title, msg, 'certificate').catch(() => {});
+      }
       return next;
     });
   };
@@ -365,9 +426,9 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
-    try {
-      updateDoc(doc(db, 'enrollments', id), { status: 'approved' });
-    } catch {}
+    updateDoc(doc(db, 'enrollments', id), { status: 'approved' })
+      .then(() => showSuccess('تم قبول طلب الالتحاق بنجاح.'))
+      .catch(() => showError('تعذر حفظ قبول الطلب في الخادم السحابي.'));
     if (target?.studentUid) {
       sendNotification(
         target.studentUid,
@@ -387,9 +448,9 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
-    try {
-      updateDoc(doc(db, 'enrollments', id), { status: 'rejected' });
-    } catch {}
+    updateDoc(doc(db, 'enrollments', id), { status: 'rejected' })
+      .then(() => showInfo('تم رفض طلب الالتحاق.'))
+      .catch(() => showError('تعذر حفظ تحديث الرفض في الخادم السحابي.'));
     if (target?.studentUid) {
       sendNotification(
         target.studentUid,
@@ -411,9 +472,9 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
-    try {
-      updateDoc(doc(db, 'enrollments', id), { status: 'archived', archivedAt: now });
-    } catch {}
+    updateDoc(doc(db, 'enrollments', id), { status: 'archived', archivedAt: now })
+      .then(() => showInfo('تمت أرشفة طلب الالتحاق.'))
+      .catch(() => showError('تعذر أرشفة الطلب في الخادم.'));
   };
 
   const handleDeleteEnrollment = (id: string) => {
@@ -424,9 +485,9 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
-    try {
-      deleteDoc(doc(db, 'enrollments', id));
-    } catch {}
+    deleteDoc(doc(db, 'enrollments', id))
+      .then(() => showInfo('تم حذف طلب الالتحاق نهائياً.'))
+      .catch(() => showError('تعذر حذف طلب الالتحاق من الخادم.'));
   };
 
   const handleArchiveAllProcessed = (courseId?: string) => {
@@ -435,9 +496,7 @@ export const App: React.FC = () => {
       const updated = prev.map((e) => {
         if (courseId && e.courseId !== courseId) return e;
         if (e.status === 'approved' || e.status === 'rejected') {
-          try {
-            updateDoc(doc(db, 'enrollments', e.id), { status: 'archived', archivedAt: now });
-          } catch {}
+          updateDoc(doc(db, 'enrollments', e.id), { status: 'archived', archivedAt: now }).catch(() => {});
           return { ...e, status: 'archived' as const, archivedAt: now };
         }
         return e;
@@ -447,6 +506,7 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
+    showSuccess('تمت أرشفة كافة الطلبات المعالجة.');
   };
 
   // تنظيف البيانات الوهمية القديمة من المتصفح عند أول زيارة بعد التحديث
@@ -529,97 +589,208 @@ export const App: React.FC = () => {
     }
   });
 
-  // مزامنة الكورسات والمناهج وطلبات الالتحاق والشهادات مع Firestore عند بدء التشغيل
+  // مزامنة الكورسات والمناهج والأبحاث وطلبات الالتحاق والشهادات مع Firestore كمصدر أساسي (Source of Truth)
   useEffect(() => {
-    // 1. تحميل الكورسات من Firestore
-    getDocs(collection(db, 'courses')).then((snap) => {
-      if (!snap.empty) {
-        const fbCourses = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Course));
-        setCourses((prev) => {
-          const map = new Map<string, Course>();
-          prev.forEach((c) => map.set(c.id, c));
-          fbCourses.forEach((c) => map.set(c.id, { ...map.get(c.id), ...c }));
-          const merged = Array.from(map.values());
-          try {
-            localStorage.setItem('asira_courses', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
-      }
-    }).catch(() => {});
+    if (!authReady) return;
+    setIsDataLoading(true);
+    const unsubscribers: Array<() => void> = [];
+    const mockIds = ['course-1', 'course-2', 'course-3', 'course-4'];
+    const mockResIds = ['res-1', 'res-2', 'res-3'];
 
-    // 2. تحميل المناهج من Firestore
-    getDocs(collection(db, 'curricula')).then((snap) => {
-      if (!snap.empty) {
-        const fbCurricula: Record<string, MockCourseCurriculum> = {};
-        snap.docs.forEach((d) => {
-          fbCurricula[d.id] = d.data() as MockCourseCurriculum;
-        });
-        setCurricula((prev) => {
-          const merged = { ...prev, ...fbCurricula };
-          try {
-            localStorage.setItem('asira_curricula', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
-      }
-    }).catch(() => {});
+    const isAdminUser = currentUser?.role === 'admin';
+    const isStaff = isAdminUser || currentUser?.role === 'instructor';
 
-    // 3. تحميل طلبات الالتحاق من Firestore
-    getDocs(collection(db, 'enrollments')).then((snap) => {
-      if (!snap.empty) {
-        const fbEnrollments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MockPendingEnrollment));
-        setEnrollments((prev) => {
-          const map = new Map<string, MockPendingEnrollment>();
-          prev.forEach((e) => map.set(e.id, e));
-          fbEnrollments.forEach((e) => map.set(e.id, { ...map.get(e.id), ...e }));
-          const merged = Array.from(map.values());
-          try {
-            localStorage.setItem('asira_enrollments', JSON.stringify(merged));
-          } catch {}
-          return merged;
-        });
-      }
-    }).catch(() => {});
+    let pendingSyncs = currentUser?.uid ? 5 : 3;
+    const markSyncDone = () => {
+      pendingSyncs = Math.max(0, pendingSyncs - 1);
+      if (pendingSyncs === 0) setIsDataLoading(false);
+    };
 
-    // 4. تحميل طلبات الشهادات من Firestore
-    getDocs(collection(db, 'certRequests')).then((snap) => {
-      if (!snap.empty) {
-        const fbCerts = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MockCertificateRequest));
-        setCertRequests((prev) => {
-          const map = new Map<string, MockCertificateRequest>();
-          prev.forEach((c) => map.set(c.id, c));
-          fbCerts.forEach((c) => map.set(c.id, { ...map.get(c.id), ...c }));
-          const merged = Array.from(map.values());
+    // 1. اشتراك حي للكورسات من Firestore
+    const coursesQuery = isAdminUser
+      ? collection(db, 'courses')
+      : query(collection(db, 'courses'), where('status', '==', 'published'));
+    let coursesResolved = false;
+    unsubscribers.push(
+      onSnapshot(
+        coursesQuery,
+        (snap) => {
+          const fbCourses = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() } as Course))
+            .filter((c) => !mockIds.includes(c.id));
+          setCourses(fbCourses);
           try {
-            localStorage.setItem('asira_cert_requests', JSON.stringify(merged));
+            localStorage.setItem('asira_courses', JSON.stringify(fbCourses));
           } catch {}
-          return merged;
-        });
-      }
-    }).catch(() => {});
-  }, []);
+          if (!coursesResolved) {
+            coursesResolved = true;
+            markSyncDone();
+          }
+        },
+        (err) => {
+          console.info('[Courses] Firestore sync fallback:', err.message);
+          if (!coursesResolved) {
+            coursesResolved = true;
+            markSyncDone();
+          }
+        }
+      )
+    );
+
+    // 2. اشتراك حي للمناهج من Firestore مع عزل مفاتيح الإجابة عن الطالب والزائر
+    let curriculaResolved = false;
+    unsubscribers.push(
+      onSnapshot(
+        collection(db, 'curricula'),
+        (snap) => {
+          const fbCurricula: Record<string, MockCourseCurriculum> = {};
+          const cacheCurricula: Record<string, MockCourseCurriculum> = {};
+          snap.docs.forEach((d) => {
+            if (!mockIds.includes(d.id)) {
+              const raw = d.data() as MockCourseCurriculum;
+              const sanitized = sanitizeCurriculumForStudent(raw);
+              fbCurricula[d.id] = isStaff ? raw : sanitized;
+              cacheCurricula[d.id] = sanitized;
+            }
+          });
+          setCurricula(fbCurricula);
+          try {
+            localStorage.setItem('asira_curricula', JSON.stringify(cacheCurricula));
+          } catch {}
+          if (!curriculaResolved) {
+            curriculaResolved = true;
+            markSyncDone();
+          }
+        },
+        (err) => {
+          console.info('[Curricula] Firestore sync fallback:', err.message);
+          if (!curriculaResolved) {
+            curriculaResolved = true;
+            markSyncDone();
+          }
+        }
+      )
+    );
+
+    // 3. اشتراك حي للأبحاث المنشورة من Firestore (إصلاح C-06)
+    const researchesQuery = isAdminUser
+      ? collection(db, 'researches')
+      : query(collection(db, 'researches'), where('status', '==', 'published'));
+    let researchesResolved = false;
+    unsubscribers.push(
+      onSnapshot(
+        researchesQuery,
+        (snap) => {
+          const fbResearches = snap.docs
+            .map((d) => ({ id: d.id, ...d.data() } as ResearchPaper))
+            .filter((r) => !mockResIds.includes(r.id));
+          setResearches(fbResearches);
+          try {
+            localStorage.setItem('asira_researches', JSON.stringify(fbResearches));
+          } catch {}
+          if (!researchesResolved) {
+            researchesResolved = true;
+            markSyncDone();
+          }
+        },
+        (err) => {
+          console.info('[Researches] Firestore sync fallback:', err.message);
+          if (!researchesResolved) {
+            researchesResolved = true;
+            markSyncDone();
+          }
+        }
+      )
+    );
+
+    if (currentUser?.uid) {
+      // 4. اشتراك حي لطلبات الالتحاق بعد تسجيل الدخول
+      let enrollmentsResolved = false;
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'enrollments'),
+          (snap) => {
+            const fbEnrollments = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MockPendingEnrollment));
+            setEnrollments(fbEnrollments);
+            try {
+              localStorage.setItem('asira_enrollments', JSON.stringify(fbEnrollments));
+            } catch {}
+            if (!enrollmentsResolved) {
+              enrollmentsResolved = true;
+              markSyncDone();
+            }
+          },
+          (err) => {
+            console.info('[Enrollments] Firestore sync fallback:', err.message);
+            if (!enrollmentsResolved) {
+              enrollmentsResolved = true;
+              markSyncDone();
+            }
+          }
+        )
+      );
+
+      // 5. اشتراك حي لطلبات الشهادات بعد تسجيل الدخول
+      let certsResolved = false;
+      unsubscribers.push(
+        onSnapshot(
+          collection(db, 'certRequests'),
+          (snap) => {
+            const fbCerts = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MockCertificateRequest));
+            setCertRequests(fbCerts);
+            try {
+              localStorage.setItem('asira_cert_requests', JSON.stringify(fbCerts));
+            } catch {}
+            if (!certsResolved) {
+              certsResolved = true;
+              markSyncDone();
+            }
+          },
+          (err) => {
+            console.info('[CertRequests] Firestore sync fallback:', err.message);
+            if (!certsResolved) {
+              certsResolved = true;
+              markSyncDone();
+            }
+          }
+        )
+      );
+    } else {
+      setEnrollments([]);
+      setCertRequests([]);
+      setIsDataLoading(false);
+    }
+
+    return () => {
+      unsubscribers.forEach((unsub) => unsub());
+    };
+  }, [authReady, currentUser?.uid, currentUser?.role]);
 
   const handleAddCourse = (newCourse: Course) => {
+    const courseToSave: Course =
+      currentUser?.uid && currentUser.role === 'instructor' && !newCourse.instructorIds.includes(currentUser.uid)
+        ? { ...newCourse, instructorIds: [...newCourse.instructorIds, currentUser.uid] }
+        : newCourse;
+
     setCourses((prev) => {
-      const updated = [newCourse, ...prev];
+      const updated = [courseToSave, ...prev];
       try {
         localStorage.setItem('asira_courses', JSON.stringify(updated));
       } catch {}
       return updated;
     });
-    try {
-      setDoc(doc(db, 'courses', newCourse.id), newCourse);
-    } catch {}
+    setDoc(doc(db, 'courses', courseToSave.id), courseToSave)
+      .then(() => showSuccess('تمت إضافة المقرر وحفظه في الخادم بنجاح.'))
+      .catch(() => showError('تعذر حفظ المقرر الجديد في الخادم السحابي.'));
 
     const newCurriculum: MockCourseCurriculum = {
-      courseId: newCourse.id,
+      courseId: courseToSave.id,
       modules: [
         {
-          id: `mod-${newCourse.id}-1`,
+          id: `mod-${courseToSave.id}-1`,
           title: 'الوحدة الأولى: مدخل ومقدمة عامة في المسار',
           description: 'الوحدة التأسيسية الأولى للمقرر.',
-          status: newCourse.status === 'coming_soon' ? 'coming_soon' : 'published',
+          status: courseToSave.status === 'coming_soon' ? 'coming_soon' : 'published',
           lessons: [],
           assignments: [],
           exams: []
@@ -629,15 +800,15 @@ export const App: React.FC = () => {
 
     // إنشاء منهج مستقل معزول للكورس الجديد دون توريث محتوى وهمي
     setCurricula((prev) => {
-      const next = { ...prev, [newCourse.id]: newCurriculum };
+      const next = { ...prev, [courseToSave.id]: newCurriculum };
       try {
         localStorage.setItem('asira_curricula', JSON.stringify(next));
       } catch {}
       return next;
     });
-    try {
-      setDoc(doc(db, 'curricula', newCourse.id), newCurriculum);
-    } catch {}
+    setDoc(doc(db, 'curricula', courseToSave.id), newCurriculum).catch(() =>
+      showError('تعذر إنشاء المنهج الافتراضي للمقرر في الخادم.')
+    );
   };
 
   const handleUpdateCourse = (updatedCourse: Course) => {
@@ -648,9 +819,9 @@ export const App: React.FC = () => {
       } catch {}
       return updated;
     });
-    try {
-      setDoc(doc(db, 'courses', updatedCourse.id), updatedCourse, { merge: true });
-    } catch {}
+    setDoc(doc(db, 'courses', updatedCourse.id), updatedCourse, { merge: true })
+      .then(() => showSuccess('تم تحديث بيانات المقرر بنجاح.'))
+      .catch(() => showError('تعذر تحديث بيانات المقرر في الخادم السحابي.'));
   };
 
   const handleDeleteCourse = (courseId: string) => {
@@ -676,26 +847,53 @@ export const App: React.FC = () => {
       } catch {}
       return copy;
     });
-    try {
-      deleteDoc(doc(db, 'courses', courseId));
-      deleteDoc(doc(db, 'curricula', courseId));
-    } catch {}
+    Promise.all([
+      deleteDoc(doc(db, 'courses', courseId)),
+      deleteDoc(doc(db, 'curricula', courseId)),
+    ])
+      .then(() => showInfo('تم حذف المقرر ومنهجه من المنصة.'))
+      .catch(() => showError('تعذر إتمام حذف المقرر من الخادم.'));
   };
 
   const handleUpdateCurriculum = (updated: MockCourseCurriculum) => {
+    // عزل مفاتيح الإجابة السرية في المسار المحمي قبل حفظ المنهج العام في Firestore (C-02)
+    (updated.modules || []).forEach((mod) => {
+      (mod.exams || []).forEach((ex) => {
+        const answers: Record<string, number> = {};
+        let hasKeys = false;
+        (ex.questions || []).forEach((q) => {
+          if (typeof q.correctIndex === 'number') {
+            answers[q.id] = q.correctIndex;
+            hasKeys = true;
+          }
+        });
+        if (hasKeys) {
+          saveExamAnswerKey(updated.courseId, ex.id, answers).catch(() =>
+            showWarning('تعذر مزامنة مفتاح إجابات الاختبار في الخادم.')
+          );
+        }
+      });
+    });
+
+    const sanitizedCurriculum = sanitizeCurriculumForStudent(updated);
+
     setCurricula((prev) => {
       const next = {
         ...prev,
-        [updated.courseId]: updated,
+        [updated.courseId]: currentUser?.role === 'admin' || currentUser?.role === 'instructor' ? updated : sanitizedCurriculum,
       };
       try {
-        localStorage.setItem('asira_curricula', JSON.stringify(next));
+        const cacheCopy: Record<string, MockCourseCurriculum> = {};
+        Object.entries(next).forEach(([cid, cur]) => {
+          cacheCopy[cid] = sanitizeCurriculumForStudent(cur);
+        });
+        localStorage.setItem('asira_curricula', JSON.stringify(cacheCopy));
       } catch {}
       return next;
     });
-    try {
-      setDoc(doc(db, 'curricula', updated.courseId), updated);
-    } catch {}
+    setDoc(doc(db, 'curricula', updated.courseId), sanitizedCurriculum)
+      .then(() => showSuccess('تم حفظ تحديثات المنهج الدراسي بنجاح.'))
+      .catch(() => showError('تعذر حفظ تحديثات المنهج في الخادم السحابي.'));
   };
 
   const handleAddResearch = (newPaper: ResearchPaper) => {
@@ -706,6 +904,12 @@ export const App: React.FC = () => {
       } catch {}
       return next;
     });
+    setDoc(doc(db, 'researches', newPaper.id), newPaper)
+      .then(() => showSuccess('تم نشر البحث وحفظه في المنصة بنجاح.'))
+      .catch((err) => {
+        console.warn('[Researches] Failed to save research to Firestore:', err);
+        showError('تعذر حفظ البحث الجديد في الخادم السحابي.');
+      });
   };
 
   const handleUpdateResearch = (updatedPaper: ResearchPaper) => {
@@ -716,6 +920,12 @@ export const App: React.FC = () => {
       } catch {}
       return next;
     });
+    setDoc(doc(db, 'researches', updatedPaper.id), updatedPaper, { merge: true })
+      .then(() => showSuccess('تم تحديث بيانات البحث العلمي.'))
+      .catch((err) => {
+        console.warn('[Researches] Failed to update research in Firestore:', err);
+        showError('تعذر تحديث بيانات البحث في الخادم السحابي.');
+      });
   };
 
   const handleDeleteResearch = (id: string) => {
@@ -726,6 +936,12 @@ export const App: React.FC = () => {
       } catch {}
       return next;
     });
+    deleteDoc(doc(db, 'researches', id))
+      .then(() => showInfo('تم حذف البحث من المنصة.'))
+      .catch((err) => {
+        console.warn('[Researches] Failed to delete research from Firestore:', err);
+        showError('تعذر حذف البحث من الخادم السحابي.');
+      });
   };
 
   // إدارة الوضع الليلي
@@ -771,12 +987,12 @@ export const App: React.FC = () => {
           try {
             localStorage.setItem('asira_enrollments', JSON.stringify(updated));
           } catch {}
-          try {
-            setDoc(doc(db, 'enrollments', existing.id), updatedEnrollment, { merge: true });
-          } catch {}
+          setDoc(doc(db, 'enrollments', existing.id), updatedEnrollment, { merge: true })
+            .then(() => showSuccess('تم إرسال طلب الالتحاق بنجاح.'))
+            .catch(() => showError('تعذر إرسال طلب الالتحاق إلى الخادم السحابي.'));
           setEnrollSuccessCourse(course);
         } else if (existing.status === 'approved') {
-          alert('أنت مسجل بالفعل في هذا المقرر الدراسي وبإمكانك الوصول إليه مباشرة من لوحة التعلم.');
+          showInfo('أنت مسجل بالفعل في هذا المقرر الدراسي وبإمكانك الوصول إليه مباشرة من لوحة التعلم.');
           setCurrentTab('lms_dashboard');
         }
       } else {
@@ -800,9 +1016,9 @@ export const App: React.FC = () => {
           } catch {}
           return updated;
         });
-        try {
-          setDoc(doc(db, 'enrollments', newEnrollment.id), newEnrollment);
-        } catch {}
+        setDoc(doc(db, 'enrollments', newEnrollment.id), newEnrollment)
+          .then(() => showSuccess('تم تسجيل طلب الالتحاق بنجاح.'))
+          .catch(() => showError('تعذر تسجيل طلب الالتحاق في الخادم السحابي.'));
         setEnrollSuccessCourse(course);
       }
     }
@@ -819,10 +1035,13 @@ export const App: React.FC = () => {
       console.warn('[Auth] Sign out error:', err);
     }
     setCurrentUser(null);
+    setEnrollments([]);
+    setCertRequests([]);
+    setUsersList([]);
     try {
       localStorage.removeItem('asira_current_user');
     } catch {}
-    setCurrentTab('home');
+    navigate('/');
   };
 
   const handleProfileUpdated = (updates: {
@@ -847,99 +1066,158 @@ export const App: React.FC = () => {
     }
   };
 
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
-      {/* الهيدر العلوي */}
-      <Navbar
-        currentTab={currentTab}
-        setCurrentTab={setCurrentTab}
+  const renderProtectedLms = (allowedRoles?: UserRole[]) => (
+    <ProtectedRoute
+      currentUser={currentUser}
+      authReady={authReady}
+      allowedRoles={allowedRoles}
+      onOpenAuth={() => setIsAuthOpen(true)}
+      onBackToHome={() => navigate('/')}
+    >
+      <LmsDashboardPreview
+        courses={courses}
+        onAddCourse={handleAddCourse}
+        onUpdateCourse={handleUpdateCourse}
+        onDeleteCourse={handleDeleteCourse}
+        researches={researches}
+        onAddResearch={handleAddResearch}
+        onUpdateResearch={handleUpdateResearch}
+        onDeleteResearch={handleDeleteResearch}
+        curricula={curricula}
+        onUpdateCurriculum={handleUpdateCurriculum}
+        userRole={currentUser?.role || 'student'}
+        userName={currentUser?.name || 'طالب أسيرا'}
+        userUid={currentUser?.uid || ''}
+        isDataLoading={isDataLoading}
+        enrollments={enrollments}
+        onApproveEnrollment={handleApproveEnrollment}
+        onRejectEnrollment={handleRejectEnrollment}
+        onArchiveEnrollment={handleArchiveEnrollment}
+        onDeleteEnrollment={handleDeleteEnrollment}
+        onArchiveAllProcessed={handleArchiveAllProcessed}
+        certRequests={certRequests}
+        onRequestCertificate={handleRequestCertificate}
+        onUpdateCertificate={handleUpdateCertificate}
+        onIssueCertificate={handleIssueCertificate}
+        usersList={usersList}
+        onUpdateUserRole={handleUpdateUserRole}
+        onToggleUserStatus={handleToggleUserStatus}
+        onNavigateTab={(tab) => setCurrentTab(tab)}
+        onLogout={handleLogout}
+        onBackToPortal={() => navigate('/')}
+        onOpenProfile={() => setIsProfileOpen(true)}
         isDark={isDark}
         toggleTheme={toggleTheme}
-        onOpenAuth={() => setIsAuthOpen(true)}
-        currentUser={currentUser}
-        onLogout={handleLogout}
-        onOpenVerifyCert={() => {
-          setVerifyCertInitialCode('');
-          setIsVerifyCertOpen(true);
-        }}
-        onOpenProfile={() => setIsProfileOpen(true)}
       />
+    </ProtectedRoute>
+  );
 
-      {/* محتوى الصفحة النشطة */}
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+      {/* الهيدر العلوي (يُستبدل بشريط المنصة الثابت عند تسجيل الدخول والدخول للمنصة التعليمية) */}
+      {!(currentUser && currentTab === 'lms_dashboard') && (
+        <Navbar
+          currentTab={currentTab}
+          setCurrentTab={setCurrentTab}
+          isDark={isDark}
+          toggleTheme={toggleTheme}
+          onOpenAuth={() => setIsAuthOpen(true)}
+          currentUser={currentUser}
+          onLogout={handleLogout}
+          onOpenVerifyCert={() => {
+            setVerifyCertInitialCode('');
+            setIsVerifyCertOpen(true);
+          }}
+          onOpenProfile={() => setIsProfileOpen(true)}
+        />
+      )}
+
+      {/* محتوى الصفحة النشطة عبر React Router مع حماية المسارات وحدود الأخطاء */}
       <main style={{ flex: 1 }}>
-        {currentTab === 'home' && (
-          <HomePage
-            courses={courses}
-            researches={researches}
-            onNavigate={(tab) => setCurrentTab(tab)}
-            onEnroll={handleEnrollRequest}
-            onSelectCourse={handleSelectCourse}
+        <ErrorBoundary
+          fallbackTitle="حدث خطأ أثناء عرض الصفحة"
+          onBackToHome={() => navigate('/')}
+        >
+          <Suspense
+            fallback={
+              <div className="container" style={{ padding: '5rem 1rem', textAlign: 'center' }}>
+                <Loader2 size={36} color="var(--primary-600)" className="animate-spin" style={{ margin: '0 auto 0.85rem' }} />
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>جاري تحميل الصفحة...</p>
+              </div>
+            }
+          >
+            <Routes>
+          <Route
+            path="/"
+            element={
+              <HomePage
+                courses={courses}
+                researches={researches}
+                onNavigate={(tab) => setCurrentTab(tab)}
+                onEnroll={handleEnrollRequest}
+                onSelectCourse={handleSelectCourse}
+              />
+            }
           />
-        )}
-
-        {currentTab === 'courses' && (
-          <CoursesPage
-            courses={courses}
-            curricula={curricula}
-            currentUser={currentUser}
-            onAddCourse={handleAddCourse}
-            onEnroll={handleEnrollRequest}
-            onSelectCourse={handleSelectCourse}
+          <Route
+            path="/courses"
+            element={
+              <CoursesPage
+                courses={courses}
+                curricula={curricula}
+                currentUser={currentUser}
+                onAddCourse={handleAddCourse}
+                onEnroll={handleEnrollRequest}
+                onSelectCourse={handleSelectCourse}
+              />
+            }
           />
-        )}
-
-        {currentTab === 'research' && (
-          <ResearchPage
-            researches={researches}
-            currentUser={currentUser}
-            onAddResearch={handleAddResearch}
-            onUpdateResearch={handleUpdateResearch}
-            onDeleteResearch={handleDeleteResearch}
+          <Route
+            path="/research"
+            element={
+              <ResearchPage
+                researches={researches}
+                currentUser={currentUser}
+                onAddResearch={handleAddResearch}
+                onUpdateResearch={handleUpdateResearch}
+                onDeleteResearch={handleDeleteResearch}
+              />
+            }
           />
-        )}
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/testimonials" element={<TestimonialsPage />} />
+          <Route path="/contact" element={<ContactPage />} />
+          <Route path="/policies" element={<PoliciesPage />} />
 
-        {currentTab === 'about' && <AboutPage />}
+          <Route path="/lms" element={renderProtectedLms()} />
+          <Route path="/lms/student" element={renderProtectedLms(['student', 'admin'])} />
+          <Route path="/lms/instructor" element={renderProtectedLms(['instructor', 'admin'])} />
+          <Route path="/lms/admin" element={renderProtectedLms(['admin'])} />
+          <Route path="/lms/*" element={renderProtectedLms()} />
 
-        {currentTab === 'testimonials' && <TestimonialsPage />}
-
-        {currentTab === 'contact' && <ContactPage />}
-
-        {currentTab === 'policies' && <PoliciesPage />}
-
-        {currentTab === 'lms_dashboard' && (
-          <LmsDashboardPreview
-            courses={courses}
-            onAddCourse={handleAddCourse}
-            onUpdateCourse={handleUpdateCourse}
-            onDeleteCourse={handleDeleteCourse}
-            researches={researches}
-            onAddResearch={handleAddResearch}
-            onUpdateResearch={handleUpdateResearch}
-            onDeleteResearch={handleDeleteResearch}
-            curricula={curricula}
-            onUpdateCurriculum={handleUpdateCurriculum}
-            userRole={currentUser?.role || 'student'}
-            userName={currentUser?.name || 'طالب أسيرا'}
-            userUid={currentUser?.uid || ''}
-            enrollments={enrollments}
-            onApproveEnrollment={handleApproveEnrollment}
-            onRejectEnrollment={handleRejectEnrollment}
-            onArchiveEnrollment={handleArchiveEnrollment}
-            onDeleteEnrollment={handleDeleteEnrollment}
-            onArchiveAllProcessed={handleArchiveAllProcessed}
-            certRequests={certRequests}
-            onRequestCertificate={handleRequestCertificate}
-            onUpdateCertificate={handleUpdateCertificate}
-            onIssueCertificate={handleIssueCertificate}
-            usersList={usersList}
-            onUpdateUserRole={handleUpdateUserRole}
-            onToggleUserStatus={handleToggleUserStatus}
-            onNavigateTab={(tab) => setCurrentTab(tab)}
-            onLogout={handleLogout}
-            onBackToPortal={() => setCurrentTab('home')}
-            onOpenProfile={() => setIsProfileOpen(true)}
+          <Route
+            path="*"
+            element={
+              <div className="container" style={{ padding: '5rem 1rem', textAlign: 'center' }}>
+                <div className="card" style={{ maxWidth: 'min(520px, 100%)', margin: '0 auto', padding: '3rem 1.5rem' }}>
+                  <FileQuestion size={54} color="var(--primary-600)" style={{ margin: '0 auto 1rem' }} />
+                  <h1 style={{ fontSize: '2rem', fontWeight: 900, marginBottom: '0.5rem', color: 'var(--text-main)' }}>
+                    404 — الصفحة غير موجودة
+                  </h1>
+                  <p style={{ color: 'var(--text-muted)', marginBottom: '1.5rem', lineHeight: 1.7 }}>
+                    عذراً، الرابط الذي تحاول الوصول إليه غير متاح في منصة أسيرا.
+                  </p>
+                  <Link to="/" className="btn btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <ArrowRight size={16} />
+                    <span>العودة إلى الصفحة الرئيسية</span>
+                  </Link>
+                </div>
+              </div>
+            }
           />
-        )}
+            </Routes>
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* التذييل */}

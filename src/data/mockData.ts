@@ -69,6 +69,7 @@ export const INITIAL_STUDENT_SUBMISSIONS: MockStudentSubmission[] = [];
 
 export interface MockExamAttemptForInstructor {
   id: string;
+  examId?: string;
   studentUid: string;
   studentName: string;
   university: string;
@@ -123,7 +124,7 @@ export interface MockExamItem {
     id: string;
     text: string;
     options: string[];
-    correctIndex: number;
+    correctIndex?: number;
     points: number;
   }>;
 }

@@ -43,27 +43,27 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenVerifyCert }) 
             </h4>
             <ul style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.75rem', fontSize: '0.92rem' }}>
               <li>
-                <a href="#courses" onClick={(e) => { e.preventDefault(); onNavigate('courses'); }}>
+                <a href="/courses" onClick={(e) => { e.preventDefault(); onNavigate('courses'); }}>
                   دليل الكورسات المتاحة
                 </a>
               </li>
               <li>
-                <a href="#research" onClick={(e) => { e.preventDefault(); onNavigate('research'); }}>
+                <a href="/research" onClick={(e) => { e.preventDefault(); onNavigate('research'); }}>
                   معرض الأبحاث المنشورة (Showcase)
                 </a>
               </li>
               <li>
-                <a href="#about" onClick={(e) => { e.preventDefault(); onNavigate('about'); }}>
+                <a href="/about" onClick={(e) => { e.preventDefault(); onNavigate('about'); }}>
                   عن منتدى أسيرا ورسالته
                 </a>
               </li>
               <li>
-                <a href="#testimonials" onClick={(e) => { e.preventDefault(); onNavigate('testimonials'); }}>
+                <a href="/testimonials" onClick={(e) => { e.preventDefault(); onNavigate('testimonials'); }}>
                   قصص نجاح طلابنا وخريجينا
                 </a>
               </li>
               <li>
-                <a href="#contact" onClick={(e) => { e.preventDefault(); onNavigate('contact'); }}>
+                <a href="/contact" onClick={(e) => { e.preventDefault(); onNavigate('contact'); }}>
                   تواصل معنا وقنوات الدعم
                 </a>
               </li>
@@ -118,15 +118,15 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate, onOpenVerifyCert }) 
               </a>
             </div>
             <div style={{ borderTop: '1px solid rgba(255, 255, 255, 0.15)', paddingTop: '1rem', display: 'flex', gap: '1rem', fontSize: '0.85rem', color: '#94a3b8' }}>
-              <a href="#policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
+              <a href="/policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
                 سياسة الخصوصية
               </a>
               <span style={{ color: '#64748b' }}>•</span>
-              <a href="#policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
+              <a href="/policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
                 شروط الاستخدام
               </a>
               <span style={{ color: '#64748b' }}>•</span>
-              <a href="#policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
+              <a href="/policies" onClick={(e) => { e.preventDefault(); onNavigate('policies'); }} style={{ color: '#93c5fd' }}>
                 النزاهة الأكاديمية
               </a>
             </div>

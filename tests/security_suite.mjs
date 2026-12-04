@@ -45,7 +45,8 @@ import {
   sanitizeUrl, 
   sanitizeInput, 
   isTrustedStorageUrl, 
-  sanitizeExamForStudent 
+  sanitizeExamForStudent,
+  sanitizeCurriculumForStudent
 } from '../src/utils/security.ts';
 
 // Test 1.1: Malicious javascript: protocol blocked
@@ -157,6 +158,35 @@ assert(
   sanitized.questions[0].text === 'ما هو المعيار الذهبي؟' &&
   sanitized.questions[0].points === 10,
   'sanitizeExamForStudent preserves student-visible question text and point values'
+);
+
+const rawCurriculum = {
+  courseId: 'course-test',
+  modules: [
+    {
+      id: 'mod-1',
+      title: 'الوحدة الأولى',
+      lessons: [],
+      exams: [rawExam],
+    },
+  ],
+};
+const sanitizedCurriculum = sanitizeCurriculumForStudent(rawCurriculum);
+assert(
+  sanitizedCurriculum.modules[0].exams[0].questions[0].correctIndex === undefined &&
+  sanitizedCurriculum.modules[0].exams[0].questions[1].correctOption === undefined &&
+  sanitizedCurriculum.modules[0].exams[0].questions[0].text === 'ما هو المعيار الذهبي؟',
+  'sanitizeCurriculumForStudent strips answer keys across all modules while preserving questions'
+);
+
+// Verify StudentDashboard does not grade using correctIndex in client code
+const studentDashboardContent = fs.readFileSync(
+  path.join(rootDir, 'src/components/lms/StudentDashboard.tsx'),
+  'utf8'
+);
+assert(
+  !studentDashboardContent.includes('q.correctIndex'),
+  'StudentDashboard does NOT reference q.correctIndex for client-side grading'
 );
 
 // -----------------------------------------------------------------------------
@@ -570,6 +600,130 @@ assert(
 assert(
   evalCourseDelete(personas.adminUser) === true,
   '[Rules Logic] Administrator is ALLOWED to delete course-1'
+);
+
+// -----------------------------------------------------------------------------
+// 12. Phase 2 Reliability, Error Boundaries, Real-time Sync & Unified Storage
+// -----------------------------------------------------------------------------
+console.log(bold('\n--- 12. Testing Phase 2 Reliability & Production Integrity ---'));
+
+const appContent = fs.readFileSync(path.join(rootDir, 'src/App.tsx'), 'utf8');
+const lmsPreviewContent = fs.readFileSync(path.join(rootDir, 'src/pages/LmsDashboardPreview.tsx'), 'utf8');
+const studentDataServiceContent = fs.readFileSync(path.join(rootDir, 'src/services/studentDataService.ts'), 'utf8');
+const assessmentServiceContent = fs.readFileSync(path.join(rootDir, 'src/services/assessmentService.ts'), 'utf8');
+const contactPageContent = fs.readFileSync(path.join(rootDir, 'src/pages/ContactPage.tsx'), 'utf8');
+
+assert(
+  fs.existsSync(path.join(rootDir, 'src/components/ErrorBoundary.tsx')) &&
+  appContent.includes('<ErrorBoundary') &&
+  lmsPreviewContent.includes('<ErrorBoundary'),
+  'ErrorBoundary protects root routes and all LMS role dashboards'
+);
+
+assert(
+  fs.existsSync(path.join(rootDir, 'src/contexts/ToastContext.tsx')) &&
+  studentDataServiceContent.includes('subscribeToCourseStudentData') &&
+  lmsPreviewContent.includes('subscribeToCourseStudentData'),
+  'Toast notification system and real-time student data listener (onSnapshot) are wired'
+);
+
+assert(
+  assessmentServiceContent.includes("from './studentDataService'") &&
+  !assessmentServiceContent.includes("doc(db, 'courses', courseId, 'assignments'"),
+  'assessmentService delegates to unified users/{uid} paths in studentDataService'
+);
+
+assert(
+  /match\s+\/enrollments\/\{enrollmentId\}\s*\{[\s\S]*?request\.resource\.data\.studentUid\s*==\s*request\.auth\.uid[\s\S]*?request\.resource\.data\.status\s*==\s*'pending'/.test(rulesContent),
+  'Firestore /enrollments rule enforces studentUid ownership and pending initial status'
+);
+
+assert(
+  contactPageContent.includes("doc(db, 'contactMessages'") &&
+  !contactPageContent.includes('catch (err: any) {\n      console.warn(\'[ContactPage] Cloud message save fallback:\', err);\n      // في حال تعذر الحفظ السحابي (مثل انقطاع الاتصال) يتم التوثيق وتنبيه المستخدم\n      setFormSent(true);'),
+  'ContactPage reports errors truthfully instead of faking submission success'
+);
+
+const srcAlertMatches = [];
+const walkSrc = (dir) => {
+  for (const entry of fs.readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    if (fs.statSync(full).isDirectory()) walkSrc(full);
+    else if (/\.(ts|tsx)$/.test(entry)) {
+      const txt = fs.readFileSync(full, 'utf8');
+      if (/\balert\s*\(/.test(txt)) srcAlertMatches.push(full);
+    }
+  }
+};
+walkSrc(path.join(rootDir, 'src'));
+assert(
+  srcAlertMatches.length === 0,
+  'Zero blocking browser alert() calls remain in src/ (replaced with Toast/UI feedback)',
+  srcAlertMatches.join(', ')
+);
+
+// -----------------------------------------------------------------------------
+// 13. Phase 3 UX, Email Verification, Confirm Modals, Pagination & SEO
+// -----------------------------------------------------------------------------
+console.log(bold('\n--- 13. Testing Phase 3 UX, Verification, Pagination & SEO ---'));
+
+const adminDashContent = fs.readFileSync(path.join(rootDir, 'src/components/lms/AdminDashboard.tsx'), 'utf8');
+const instructorDashContent = fs.readFileSync(path.join(rootDir, 'src/components/lms/InstructorDashboard.tsx'), 'utf8');
+const authModalContent = fs.readFileSync(path.join(rootDir, 'src/components/AuthModal.tsx'), 'utf8');
+const profileModalContent = fs.readFileSync(path.join(rootDir, 'src/components/ProfileModal.tsx'), 'utf8');
+
+assert(
+  fs.existsSync(path.join(rootDir, 'public/favicon.svg')) &&
+  indexHtmlContent.includes('href="/favicon.svg"') &&
+  indexHtmlContent.includes('property="og:title"') &&
+  indexHtmlContent.includes('name="twitter:card"') &&
+  indexHtmlContent.includes("default-src 'self'"),
+  'index.html includes custom ASIRA favicon, Open Graph/Twitter SEO tags, and unified CSP'
+);
+
+assert(
+  fs.existsSync(path.join(rootDir, 'src/components/ConfirmModal.tsx')) &&
+  fs.existsSync(path.join(rootDir, 'src/components/Pagination.tsx')) &&
+  !adminDashContent.includes('window.confirm(') &&
+  !instructorDashContent.includes('window.confirm('),
+  'ConfirmModal and Pagination replace blocking window.confirm() calls across dashboards'
+);
+
+assert(
+  authModalContent.includes('sendEmailVerification(') &&
+  profileModalContent.includes('sendEmailVerification('),
+  'Email verification flow is integrated in AuthModal and ProfileModal'
+);
+
+// -----------------------------------------------------------------------------
+// 14. Phase 4 Performance (Code Splitting), SEO Infrastructure & Accessibility
+// -----------------------------------------------------------------------------
+console.log(bold('\n--- 14. Testing Phase 4 Performance, Infrastructure & Accessibility ---'));
+
+const navbarContent = fs.readFileSync(path.join(rootDir, 'src/components/Navbar.tsx'), 'utf8');
+const robotsContent = fs.readFileSync(path.join(rootDir, 'public/robots.txt'), 'utf8');
+
+assert(
+  fs.existsSync(path.join(rootDir, 'public/robots.txt')) &&
+  robotsContent.includes('Disallow: /lms/') &&
+  fs.existsSync(path.join(rootDir, 'public/sitemap.xml')) &&
+  fs.existsSync(path.join(rootDir, 'public/manifest.webmanifest')) &&
+  indexHtmlContent.includes('rel="manifest"'),
+  'robots.txt, sitemap.xml, and PWA manifest.webmanifest are properly configured'
+);
+
+assert(
+  appContent.includes('lazy(') &&
+  appContent.includes('<Suspense') &&
+  lmsPreviewContent.includes('lazy(') &&
+  lmsPreviewContent.includes('<Suspense'),
+  'Route and role dashboards use React.lazy & Suspense code splitting'
+);
+
+assert(
+  fs.existsSync(path.join(rootDir, 'src/utils/logger.ts')) &&
+  navbarContent.includes('aria-expanded={isMobileMenuOpen}'),
+  'Production-safe logger and Navbar accessibility attributes are present'
 );
 
 // -----------------------------------------------------------------------------

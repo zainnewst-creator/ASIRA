@@ -305,7 +305,9 @@ service cloud.firestore {
 
     match /enrollments/{enrollmentId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.studentUid == request.auth.uid &&
+        request.resource.data.status == 'pending';
       allow update, delete: if isInstructor() || isAdmin();
     }
 

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { ResearchPaper } from '../types';
 import { Edit3, X, Upload, Image, Check, Trash2 } from 'lucide-react';
 import { sanitizeUrl } from '../utils/security';
+import { useToast } from '../contexts/ToastContext';
 
 const RESEARCH_IMAGE_PRESETS = [
   {
@@ -45,6 +46,7 @@ export const EditResearchModal: React.FC<EditResearchModalProps> = ({
   onUpdateResearch,
   onDeleteResearch,
 }) => {
+  const { showWarning } = useToast();
   const [title, setTitle] = useState('');
   const [authors, setAuthors] = useState('');
   const [supervisorName, setSupervisorName] = useState('');
@@ -79,7 +81,7 @@ export const EditResearchModal: React.FC<EditResearchModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
-        alert('حجم الصورة كبير جداً، يرجى اختيار صورة أقل من 5 ميجابايت');
+        showWarning('حجم الصورة كبير جداً، يرجى اختيار صورة أقل من 5 ميجابايت');
         return;
       }
       setUploadedFileName(file.name);

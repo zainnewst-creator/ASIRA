@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /
+Allow: /courses
+Allow: /research
+Allow: /about
+Allow: /testimonials
+Allow: /contact
+Allow: /policies
+Disallow: /lms
+Disallow: /lms/
+
+Sitemap: https://asira-research.org/sitemap.xml

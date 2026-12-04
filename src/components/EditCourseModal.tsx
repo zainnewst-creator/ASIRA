@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Course, CourseStatus } from '../types';
 import { Edit3, X, Upload, Image, Save, CheckCircle, Trash2 } from 'lucide-react';
+import { useToast } from '../contexts/ToastContext';
 
 interface EditCourseModalProps {
   isOpen: boolean;
@@ -17,6 +18,7 @@ export const EditCourseModal: React.FC<EditCourseModalProps> = ({
   onUpdateCourse,
   onDeleteCourse,
 }) => {
+  const { showWarning } = useToast();
   const [title, setTitle] = useState(course.title);
   const [code, setCode] = useState(course.code);
   const [summary, setSummary] = useState(course.summary);
@@ -50,7 +52,7 @@ export const EditCourseModal: React.FC<EditCourseModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       if (file.size > 5 * 1024 * 1024) {
-        alert('حجم الصورة كبير جداً، يرجى اختيار صورة حجمها أقل من 5 ميغابايت');
+        showWarning('حجم الصورة كبير جداً، يرجى اختيار صورة حجمها أقل من 5 ميغابايت');
         return;
       }
       setFileName(file.name);

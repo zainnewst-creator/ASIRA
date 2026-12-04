@@ -18,7 +18,9 @@ import {
   Edit,
   Trash2,
   Archive,
-  RotateCcw
+  RotateCcw,
+  Mail,
+  Loader2
 } from 'lucide-react';
 import { 
   MockPendingEnrollment, 
@@ -30,10 +32,24 @@ import { sanitizeUrl } from '../../utils/security';
 import { exportPlatformData, validateRestorePackage } from '../../services/backupService';
 import { AddResearchModal } from '../AddResearchModal';
 import { EditResearchModal } from '../EditResearchModal';
+import { ConfirmModal } from '../ConfirmModal';
+import { Pagination } from '../Pagination';
+import { useToast } from '../../contexts/ToastContext';
 import { db } from '../../services/firebaseConfig';
-import { collection, getDocs, setDoc, doc } from 'firebase/firestore';
+import { collection, getDocs, setDoc, doc, onSnapshot, updateDoc, deleteDoc, query, orderBy } from 'firebase/firestore';
+
+interface ContactMessageItem {
+  id: string;
+  name: string;
+  email: string;
+  subject: string;
+  message: string;
+  createdAt: string;
+  status: 'pending' | 'reviewed';
+}
 
 export interface AdminDashboardProps {
+  isDataLoading?: boolean;
   enrollments?: MockPendingEnrollment[];
   onApproveEnrollment?: (id: string) => void;
   onRejectEnrollment?: (id: string) => void;
@@ -61,6 +77,7 @@ export interface AdminDashboardProps {
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  isDataLoading = false,
   enrollments: propEnrollments,
   onApproveEnrollment,
   onRejectEnrollment,
@@ -80,7 +97,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateUserRole,
   onToggleUserStatus,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'enrollments' | 'users' | 'certificates' | 'researches' | 'audit_logs' | 'backup'>('enrollments');
+  const { showSuccess, showError, showWarning, showInfo } = useToast();
+  const [activeTab, setActiveTab] = useState<'overview' | 'enrollments' | 'users' | 'certificates' | 'researches' | 'messages' | 'audit_logs' | 'backup'>('enrollments');
+  const [contactMessages, setContactMessages] = useState<ContactMessageItem[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState<boolean>(false);
+  const [dryRunResult, setDryRunResult] = useState<{ isValid: boolean; report: string[] } | null>(null);
+  const [confirmState, setConfirmState] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    variant?: 'danger' | 'warning';
+    onConfirm: () => void;
+  }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
+
+  // البحث والترقيم في الجداول الطويلة (M-06, M-07)
+  const ADMIN_PAGE_SIZE = 12;
+  const [enrollSearch, setEnrollSearch] = useState('');
+  const [enrollPage, setEnrollPage] = useState(1);
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | UserRole>('all');
+  const [usersPage, setUsersPage] = useState(1);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
 
   // إدارة الأبحاث المنشورة
   const [isAddResearchOpen, setIsAddResearchOpen] = useState(false);
@@ -103,13 +142,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [enrollFilter, setEnrollFilter] = useState<'all' | 'active' | 'pending' | 'approved' | 'rejected' | 'archived'>('active');
 
   const filteredEnrollments = enrollments.filter((enr) => {
-    if (enrollFilter === 'active') return enr.status !== 'archived';
-    if (enrollFilter === 'pending') return enr.status === 'pending';
-    if (enrollFilter === 'approved') return enr.status === 'approved';
-    if (enrollFilter === 'rejected') return enr.status === 'rejected';
-    if (enrollFilter === 'archived') return enr.status === 'archived';
-    return true; // 'all'
+    const matchesFilter =
+      enrollFilter === 'active'
+        ? enr.status !== 'archived'
+        : enrollFilter === 'all'
+        ? true
+        : enr.status === enrollFilter;
+    const q = enrollSearch.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (enr.studentName || '').toLowerCase().includes(q) ||
+      (enr.studentEmail || '').toLowerCase().includes(q) ||
+      (enr.university || '').toLowerCase().includes(q) ||
+      (enr.courseTitle || '').toLowerCase().includes(q);
+    return matchesFilter && matchesSearch;
   });
+  const paginatedEnrollments = filteredEnrollments.slice(
+    (enrollPage - 1) * ADMIN_PAGE_SIZE,
+    enrollPage * ADMIN_PAGE_SIZE
+  );
 
   // بيانات سجل التدقيق
   const [localAuditLogs] = useState<MockAuditLogItem[]>([]);
@@ -172,6 +223,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     fetchUsers();
   }, []);
 
+  // اشتراك حي لرسائل التواصل والاستفسارات من Firestore (H-05)
+  useEffect(() => {
+    setMessagesLoading(true);
+    const msgsQuery = query(collection(db, 'contactMessages'), orderBy('createdAt', 'desc'));
+    const unsubscribe = onSnapshot(
+      msgsQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ContactMessageItem));
+        setContactMessages(list);
+        setMessagesLoading(false);
+      },
+      (err) => {
+        console.info('[AdminDashboard] Contact messages listener fallback:', err.message);
+        setMessagesLoading(false);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const handleMarkMessageReviewed = async (id: string) => {
+    try {
+      await updateDoc(doc(db, 'contactMessages', id), { status: 'reviewed' });
+      showSuccess('تم تعليم الرسالة كمراجعة.');
+      onLogAudit?.('مراجعة رسالة تواصل', `تم اعتماد مراجعة رسالة الاستفسار رقم ${id}`);
+    } catch {
+      showError('تعذر تحديث حالة الرسالة في الخادم.');
+    }
+  };
+
+  const handleDeleteContactMessage = (id: string) => {
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف رسالة التواصل',
+      message: 'هل أنت متأكد من حذف رسالة التواصل هذه نهائياً من قاعدة البيانات؟ لا يمكن التراجع عن هذا الإجراء.',
+      confirmLabel: 'حذف نهائي',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'contactMessages', id));
+          showInfo('تم حذف رسالة التواصل.');
+          onLogAudit?.('حذف رسالة تواصل', `تم حذف رسالة الاستفسار رقم ${id}`);
+        } catch {
+          showError('تعذر حذف الرسالة من الخادم.');
+        }
+      },
+    });
+  };
+
   useEffect(() => {
     if (propUsersList && propUsersList.length > 0) {
       setLocalUsersList(propUsersList);
@@ -197,36 +296,52 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // حذف طلب التحاق نهائياً
   const handleDelete = (id: string) => {
-    if (!window.confirm('هل أنت متأكد من حذف هذا الطلب نهائياً؟')) return;
-    if (onDeleteEnrollment) {
-      onDeleteEnrollment(id);
-    } else {
-      setLocalEnrollments((prev) => prev.filter((e) => e.id !== id));
-    }
     const target = enrollments.find((e) => e.id === id);
-    if (onLogAudit && target) {
-      onLogAudit('حذف طلب التحاق', `تم حذف طلب الطالب (${target.studentName}) نهائياً`);
-    }
+    setConfirmState({
+      isOpen: true,
+      title: 'تأكيد حذف طلب الالتحاق',
+      message: `هل أنت متأكد من حذف طلب الطالب (${target?.studentName || ''}) نهائياً؟`,
+      confirmLabel: 'حذف نهائي',
+      variant: 'danger',
+      onConfirm: () => {
+        if (onDeleteEnrollment) {
+          onDeleteEnrollment(id);
+        } else {
+          setLocalEnrollments((prev) => prev.filter((e) => e.id !== id));
+        }
+        if (onLogAudit && target) {
+          onLogAudit('حذف طلب التحاق', `تم حذف طلب الطالب (${target.studentName}) نهائياً`);
+        }
+      },
+    });
   };
 
   // أرشفة كافة الطلبات المنتهية (المقبولة والمرفوضة)
   const handleArchiveAll = () => {
-    if (!window.confirm('هل تريد أرشفة كافة الطلبات المنتهية (المقبولة والمرفوضة) ونقلها إلى سجل الأرشيف؟')) return;
-    if (onArchiveAllProcessed) {
-      onArchiveAllProcessed();
-    } else {
-      setLocalEnrollments((prev) =>
-        prev.map((e) => {
-          if (e.status === 'approved' || e.status === 'rejected') {
-            return { ...e, status: 'archived', archivedAt: new Date().toISOString() };
-          }
-          return e;
-        })
-      );
-    }
-    if (onLogAudit) {
-      onLogAudit('أرشفة مجمعة', 'تم أرشفة جميع طلبات الالتحاق المعالجة بنجاح');
-    }
+    setConfirmState({
+      isOpen: true,
+      title: 'أرشفة كافة الطلبات المعالجة',
+      message: 'هل تريد أرشفة كافة طلبات الالتحاق المقبولة والمرفوضة ونقلها إلى سجل الأرشيف؟',
+      confirmLabel: 'تأكيد الأرشفة',
+      variant: 'warning',
+      onConfirm: () => {
+        if (onArchiveAllProcessed) {
+          onArchiveAllProcessed();
+        } else {
+          setLocalEnrollments((prev) =>
+            prev.map((e) => {
+              if (e.status === 'approved' || e.status === 'rejected') {
+                return { ...e, status: 'archived', archivedAt: new Date().toISOString() };
+              }
+              return e;
+            })
+          );
+        }
+        if (onLogAudit) {
+          onLogAudit('أرشفة مجمعة', 'تم أرشفة جميع طلبات الالتحاق المعالجة بنجاح');
+        }
+      },
+    });
   };
 
   // الموافقة على طلب الالتحاق
@@ -368,8 +483,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           { role: nextRole, updatedAt: new Date().toISOString() },
           { merge: true }
         );
+        showSuccess('تم تحديث صلاحية المستخدم بنجاح.');
       } catch (err) {
         console.warn('[AdminDashboard] Cloud role update failed:', err);
+        showError('تعذر حفظ الصلاحية في الخادم السحابي.');
       }
     }
 
@@ -389,7 +506,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // تجميد/تنشيط الحساب
   const toggleUserStatus = async (uid: string) => {
-    let nextStatus: 'active' | 'suspended' = 'active';
+    const existing = usersList.find((u) => u.uid === uid);
+    const nextStatus: 'active' | 'suspended' = existing?.status === 'active' ? 'suspended' : 'active';
     if (onToggleUserStatus) {
       onToggleUserStatus(uid);
     } else {
@@ -399,13 +517,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           { accountStatus: nextStatus, updatedAt: new Date().toISOString() },
           { merge: true }
         );
-      } catch {}
+        showSuccess(nextStatus === 'active' ? 'تم تنشيط حساب المستخدم.' : 'تم تجميد حساب المستخدم.');
+      } catch {
+        showError('تعذر تحديث حالة الحساب في الخادم.');
+      }
     }
 
     setLocalUsersList((prev) => {
       const next = prev.map((u) => {
         if (u.uid === uid) {
-          nextStatus = u.status === 'active' ? 'suspended' : 'active';
           return { ...u, status: nextStatus };
         }
         return u;
@@ -423,9 +543,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const pendingCount = enrollments.filter((e) => e.status === 'pending').length;
+  const pendingMessagesCount = contactMessages.filter((m) => m.status === 'pending').length;
 
   return (
     <div>
+      {isDataLoading && (
+        <div
+          className="alert-box alert-box-info"
+          style={{
+            marginBottom: '1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '0.6rem',
+            fontSize: '0.88rem',
+            fontWeight: 600,
+          }}
+        >
+          <Loader2 size={16} className="animate-spin" />
+          <span>جاري مزامنة بيانات الإدارة من الخادم السحابي...</span>
+        </div>
+      )}
       {/* شريط تبويبات الإدارة العليا */}
       <div className="lms-tabs-bar">
         <button
@@ -466,6 +603,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         >
           <FileText size={16} />
           <span>الأبحاث المنشورة ({researches.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('messages')}
+          className={`btn lms-tab-btn ${activeTab === 'messages' ? 'btn-primary' : 'btn-ghost'}`}
+        >
+          <Mail size={16} />
+          <span>رسائل التواصل ({pendingMessagesCount > 0 ? `${pendingMessagesCount} جديد` : contactMessages.length})</span>
         </button>
 
         <button
@@ -586,38 +731,54 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
-          {/* فلاتر تصنيف الطلبات */}
+          {/* شريط البحث وفلاتر تصنيف الطلبات */}
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
+            <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '340px' }}>
+              <Search size={15} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={enrollSearch}
+                onChange={(e) => {
+                  setEnrollSearch(e.target.value);
+                  setEnrollPage(1);
+                }}
+                placeholder="ابحث باسم الطالب، البريد، الجامعة أو الكورس..."
+                style={{ width: '100%', padding: '0.5rem 2.2rem 0.5rem 0.75rem', borderRadius: 'var(--radius-md)' }}
+              />
+            </div>
+          </div>
+
           <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
             <button
-              onClick={() => setEnrollFilter('active')}
+              onClick={() => { setEnrollFilter('active'); setEnrollPage(1); }}
               className={`btn ${enrollFilter === 'active' ? 'btn-primary' : 'btn-outline'}`}
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
               الطلبات النشطة ({enrollments.filter((e) => e.status !== 'archived').length})
             </button>
             <button
-              onClick={() => setEnrollFilter('pending')}
+              onClick={() => { setEnrollFilter('pending'); setEnrollPage(1); }}
               className={`btn ${enrollFilter === 'pending' ? 'btn-primary' : 'btn-outline'}`}
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
               قيد المراجعة ({enrollments.filter((e) => e.status === 'pending').length})
             </button>
             <button
-              onClick={() => setEnrollFilter('approved')}
+              onClick={() => { setEnrollFilter('approved'); setEnrollPage(1); }}
               className={`btn ${enrollFilter === 'approved' ? 'btn-primary' : 'btn-outline'}`}
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
               المقبولون ({enrollments.filter((e) => e.status === 'approved').length})
             </button>
             <button
-              onClick={() => setEnrollFilter('rejected')}
+              onClick={() => { setEnrollFilter('rejected'); setEnrollPage(1); }}
               className={`btn ${enrollFilter === 'rejected' ? 'btn-primary' : 'btn-outline'}`}
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
               المرفوضون ({enrollments.filter((e) => e.status === 'rejected').length})
             </button>
             <button
-              onClick={() => setEnrollFilter('archived')}
+              onClick={() => { setEnrollFilter('archived'); setEnrollPage(1); }}
               className={`btn ${enrollFilter === 'archived' ? 'btn-primary' : 'btn-outline'}`}
               style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
             >
@@ -653,7 +814,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  filteredEnrollments.map((enr) => (
+                  paginatedEnrollments.map((enr) => (
                     <tr key={enr.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '0.85rem' }}>
                         <strong style={{ display: 'block', color: 'var(--text-main)' }}>{enr.studentName}</strong>
@@ -774,11 +935,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={enrollPage}
+            totalItems={filteredEnrollments.length}
+            pageSize={ADMIN_PAGE_SIZE}
+            onPageChange={setEnrollPage}
+          />
         </div>
       )}
 
       {/* 3. تبويب: إدارة حسابات المستخدمين والصلاحيات */}
-      {activeTab === 'users' && (
+      {activeTab === 'users' && (() => {
+        const filteredUsers = usersList.filter((u) => {
+          const matchesRole = userRoleFilter === 'all' || u.role === userRoleFilter;
+          const q = userSearch.trim().toLowerCase();
+          const matchesSearch =
+            !q ||
+            (u.name || '').toLowerCase().includes(q) ||
+            (u.email || '').toLowerCase().includes(q) ||
+            (u.university || '').toLowerCase().includes(q);
+          return matchesRole && matchesSearch;
+        });
+        const paginatedUsers = filteredUsers.slice(
+          (usersPage - 1) * ADMIN_PAGE_SIZE,
+          usersPage * ADMIN_PAGE_SIZE
+        );
+
+        return (
         <div className="card">
           <div style={{ marginBottom: '1.25rem' }}>
             <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
@@ -787,6 +970,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
               التحكم في أدوار المستخدمين وتعيين المدرسين وإدارة حسابات الطلاب مع حماية كاملة ضد التصعيد غير المصرح به.
             </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1.25rem' }}>
+            <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '340px' }}>
+              <Search size={15} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => {
+                  setUserSearch(e.target.value);
+                  setUsersPage(1);
+                }}
+                placeholder="ابحث بالاسم، البريد أو الجامعة..."
+                style={{ width: '100%', padding: '0.5rem 2.2rem 0.5rem 0.75rem', borderRadius: 'var(--radius-md)' }}
+              />
+            </div>
+
+            <select
+              value={userRoleFilter}
+              onChange={(e) => {
+                setUserRoleFilter(e.target.value as 'all' | UserRole);
+                setUsersPage(1);
+              }}
+              style={{ padding: '0.5rem 0.75rem', borderRadius: 'var(--radius-md)' }}
+            >
+              <option value="all">كل الأدوار ({usersList.length})</option>
+              <option value="student">الطلاب ({usersList.filter((u) => u.role === 'student').length})</option>
+              <option value="instructor">المدرسون ({usersList.filter((u) => u.role === 'instructor').length})</option>
+              <option value="admin">المدراء ({usersList.filter((u) => u.role === 'admin').length})</option>
+            </select>
           </div>
 
           <div className="table-responsive">
@@ -802,14 +1015,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {usersList.length === 0 ? (
+                {paginatedUsers.length === 0 ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
-                      لا يوجد مستخدمون مسجلون حالياً
+                      لا توجد حسابات مطابقة للبحث
                     </td>
                   </tr>
                 ) : (
-                  usersList.map((user) => (
+                  paginatedUsers.map((user) => (
                     <tr key={user.uid} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '0.85rem' }}>
                         <strong style={{ display: 'block', color: 'var(--text-main)' }}>{user.name}</strong>
@@ -862,8 +1075,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={usersPage}
+            totalItems={filteredUsers.length}
+            pageSize={ADMIN_PAGE_SIZE}
+            onPageChange={setUsersPage}
+          />
         </div>
-      )}
+        );
+      })()}
 
       {/* 4. تبويب: اعتماد وتوقيع الشهادات الأكاديمية */}
       {activeTab === 'certificates' && (
@@ -1412,12 +1632,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {onDeleteResearch && (
                             <button
                               onClick={() => {
-                                if (window.confirm(`هل أنت متأكد من حذف البحث "${paper.title}" نهائياً من المنصة؟`)) {
-                                  onDeleteResearch(paper.id);
-                                  if (onLogAudit) {
-                                    onLogAudit('حذف بحث منشور', `قام الأدمن بحذف البحث المنشور: ${paper.title}`);
-                                  }
-                                }
+                                setConfirmState({
+                                  isOpen: true,
+                                  title: 'تأكيد حذف البحث العلمي',
+                                  message: `هل أنت متأكد من حذف البحث "${paper.title}" نهائياً من المنصة؟`,
+                                  confirmLabel: 'حذف البحث',
+                                  variant: 'danger',
+                                  onConfirm: () => {
+                                    onDeleteResearch(paper.id);
+                                    if (onLogAudit) {
+                                      onLogAudit('حذف بحث منشور', `قام الأدمن بحذف البحث المنشور: ${paper.title}`);
+                                    }
+                                  },
+                                });
                               }}
                               className="btn btn-ghost"
                               style={{ padding: '0.35rem 0.65rem', fontSize: '0.8rem', color: '#ef4444' }}
@@ -1469,15 +1696,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* 6. تبويب: سجل التدقيق الأكاديمي غير القابل للتعديل (Audit Logs) */}
-      {activeTab === 'audit_logs' && (
+      {activeTab === 'audit_logs' && (() => {
+        const q = auditSearch.trim().toLowerCase();
+        const filteredLogs = auditLogs.filter((log) =>
+          !q ||
+          (log.actorName || '').toLowerCase().includes(q) ||
+          (log.action || '').toLowerCase().includes(q) ||
+          (log.details || '').toLowerCase().includes(q)
+        );
+        const paginatedLogs = filteredLogs.slice(
+          (auditPage - 1) * ADMIN_PAGE_SIZE,
+          auditPage * ADMIN_PAGE_SIZE
+        );
+
+        return (
         <div className="card">
-          <div style={{ marginBottom: '1.25rem' }}>
-            <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
-              سجل التدقيق الأكاديمي غير القابل للتعديل (Immutable Audit Trail)
-            </h2>
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
-              توثيق آلي لكل عملية حساسة (رصد وتعديل الدرجات، قبول ورفض الطلاب، إصدار الشهادات، وتغيير الصلاحيات).
-            </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1.25rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                سجل التدقيق الأكاديمي غير القابل للتعديل (Immutable Audit Trail)
+              </h2>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.2rem' }}>
+                توثيق آلي لكل عملية حساسة (رصد وتعديل الدرجات، قبول ورفض الطلاب، إصدار الشهادات، وتغيير الصلاحيات).
+              </p>
+            </div>
+            <div style={{ position: 'relative', width: 'min(300px, 100%)' }}>
+              <Search size={15} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={(e) => {
+                  setAuditSearch(e.target.value);
+                  setAuditPage(1);
+                }}
+                placeholder="ابحث في سجل التدقيق..."
+                style={{ width: '100%', padding: '0.5rem 2.2rem 0.5rem 0.75rem', borderRadius: 'var(--radius-md)' }}
+              />
+            </div>
           </div>
 
           <div className="table-responsive">
@@ -1493,14 +1748,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {auditLogs.length === 0 ? (
+                {paginatedLogs.length === 0 ? (
                   <tr>
                     <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--text-muted)' }}>
-                      لا توجد سجلات تدقيق مسجلة حالياً
+                      لا توجد سجلات تدقيق مطابقة
                     </td>
                   </tr>
                 ) : (
-                  auditLogs.map((log) => (
+                  paginatedLogs.map((log) => (
                     <tr key={log.id} style={{ borderBottom: '1px solid var(--border-color)' }}>
                       <td style={{ padding: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
                         {log.timestamp}
@@ -1524,6 +1779,97 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </tbody>
             </table>
           </div>
+          <Pagination
+            currentPage={auditPage}
+            totalItems={filteredLogs.length}
+            pageSize={ADMIN_PAGE_SIZE}
+            onPageChange={setAuditPage}
+          />
+        </div>
+        );
+      })()}
+
+      {/* 5.5 تبويب: رسائل التواصل والاستفسارات (H-05) */}
+      {activeTab === 'messages' && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <h2 style={{ fontSize: '1.3rem', fontWeight: 800, margin: 0 }}>
+                رسائل التواصل والاستفسارات الأكاديمية
+              </h2>
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                جميع الرسائل الواردة عبر صفحة التواصل محفوظة مباشرة في قاعدة البيانات السحابية.
+              </p>
+            </div>
+            <span className="badge badge-primary">
+              الإجمالي: {contactMessages.length} | قيد الانتظار: {pendingMessagesCount}
+            </span>
+          </div>
+
+          {messagesLoading ? (
+            <div style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+              <Loader2 size={28} className="animate-spin" style={{ margin: '0 auto 0.75rem' }} />
+              <p style={{ margin: 0 }}>جاري تحميل رسائل التواصل...</p>
+            </div>
+          ) : contactMessages.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '3rem 1rem', color: 'var(--text-muted)' }}>
+              <Mail size={36} style={{ margin: '0 auto 0.75rem', opacity: 0.45 }} />
+              <p style={{ margin: 0, fontWeight: 600 }}>لا توجد رسائل تواصل مسجلة حالياً.</p>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {contactMessages.map((msg) => (
+                <div
+                  key={msg.id}
+                  style={{
+                    padding: '1.15rem 1.25rem',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid var(--border-color)',
+                    background: msg.status === 'pending' ? 'var(--bg-subtle)' : 'var(--bg-main)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '1rem', color: 'var(--text-main)' }}>{msg.subject}</strong>
+                        <span className={`badge ${msg.status === 'reviewed' ? 'badge-emerald' : 'badge-gold'}`}>
+                          {msg.status === 'reviewed' ? 'تمت المراجعة' : 'بانتظار الرد'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
+                        المرسل: <strong>{msg.name}</strong> ({msg.email}) •{' '}
+                        <span dir="ltr">{(msg.createdAt || '').slice(0, 16).replace('T', ' ')}</span>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      {msg.status !== 'reviewed' && (
+                        <button
+                          onClick={() => handleMarkMessageReviewed(msg.id)}
+                          className="btn btn-primary"
+                          style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}
+                        >
+                          <Check size={14} />
+                          <span>تعليم كمراجعة</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => handleDeleteContactMessage(msg.id)}
+                        className="btn btn-outline"
+                        style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem', color: '#ef4444' }}
+                      >
+                        <Trash2 size={14} />
+                        <span>حذف</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-main)', lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                    {msg.message}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1561,11 +1907,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     a.click();
                     document.body.removeChild(a);
                     URL.revokeObjectURL(url);
+                    showSuccess('تم تصدير النسخة الاحتياطية بنجاح.');
                     if (onLogAudit) {
                       onLogAudit('تصدير نسخة احتياطية', 'تم تصدير حزمة البيانات الأكاديمية بنجاح');
                     }
                   } catch (e) {
                     console.error('Backup export error:', e);
+                    showError('تعذر تصدير النسخة الاحتياطية.');
                   }
                 }}
                 className="btn btn-primary"
@@ -1587,16 +1935,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   try {
                     const pkg = await exportPlatformData();
                     const result = validateRestorePackage(JSON.stringify(pkg));
+                    setDryRunResult(result);
                     if (result.isValid) {
-                      alert(`✓ تقرير الفحص التجريبي (Dry-Run):\n\n${result.report.join('\n')}`);
+                      showSuccess('نجح الفحص التجريبي للنسخة الاحتياطية.');
                     } else {
-                      alert(`⚠️ نتائج الفحص:\n\n${result.report.join('\n')}`);
+                      showWarning('تم رصد ملاحظات أثناء الفحص التجريبي للنسخة الاحتياطية.');
                     }
                     if (onLogAudit) {
                       onLogAudit('فحص تجريبي للاستعادة', 'تم فحص حزمة الاستعادة التجريبية بنجاح');
                     }
                   } catch (e) {
                     console.error('Dry-run error:', e);
+                    showError('تعذر إجراء الفحص التجريبي للنسخة الاحتياطية.');
                   }
                 }}
                 className="btn btn-outline"
@@ -1605,9 +1955,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span>تشغيل الفحص التجريبي</span>
               </button>
             </div>
+
+            {dryRunResult && (
+              <div
+                className={`alert-box ${dryRunResult.isValid ? 'alert-box-success' : 'alert-box-warning'}`}
+                style={{ padding: '1rem 1.25rem', borderRadius: 'var(--radius-md)' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                  <strong style={{ fontSize: '0.92rem' }}>
+                    {dryRunResult.isValid ? '✓ تقرير الفحص التجريبي (Dry-Run)' : '⚠️ نتائج وملاحظات الفحص'}
+                  </strong>
+                  <button
+                    onClick={() => setDryRunResult(null)}
+                    className="btn btn-ghost"
+                    style={{ padding: '0.2rem 0.5rem', fontSize: '0.78rem' }}
+                  >
+                    إغلاق
+                  </button>
+                </div>
+                <ul style={{ margin: 0, paddingRight: '1.25rem', fontSize: '0.85rem', lineHeight: 1.7 }}>
+                  {dryRunResult.report.map((line, i) => (
+                    <li key={i}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       )}
+      <ConfirmModal
+        isOpen={confirmState.isOpen}
+        title={confirmState.title}
+        message={confirmState.message}
+        confirmLabel={confirmState.confirmLabel}
+        variant={confirmState.variant}
+        onConfirm={confirmState.onConfirm}
+        onCancel={() => setConfirmState((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 };
