@@ -4,6 +4,11 @@ import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
 import { CoursesPage } from './pages/CoursesPage';
+import { ResearchPage } from './pages/ResearchPage';
+import { AboutPage } from './pages/AboutPage';
+import { TestimonialsPage } from './pages/TestimonialsPage';
+import { ContactPage } from './pages/ContactPage';
+import { PoliciesPage } from './pages/PoliciesPage';
 import { AuthModal } from './components/AuthModal';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { ProfileModal } from './components/ProfileModal';
@@ -20,13 +25,19 @@ import { auth, db } from './services/firebaseConfig';
 import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
 import { doc, getDoc, collection, query, where, updateDoc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
 
-// التحميل الكسول للصفحات الفرعية وبوابة التعليم لتقليص الحزمة الابتدائية (Code Splitting)
-const ResearchPage = lazy(() => import('./pages/ResearchPage').then((m) => ({ default: m.ResearchPage })));
-const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
-const TestimonialsPage = lazy(() => import('./pages/TestimonialsPage').then((m) => ({ default: m.TestimonialsPage })));
-const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
-const PoliciesPage = lazy(() => import('./pages/PoliciesPage').then((m) => ({ default: m.PoliciesPage })));
-const LmsDashboardPreview = lazy(() => import('./pages/LmsDashboardPreview').then((m) => ({ default: m.LmsDashboardPreview })));
+// التحميل الكسول لبوابة التعليم لتقليص الحزمة الابتدائية مع إعادة تحميل آمنة عند تحديث النشر
+const LmsDashboardPreview = lazy(() =>
+  import('./pages/LmsDashboardPreview')
+    .then((m) => ({ default: m.LmsDashboardPreview }))
+    .catch((err) => {
+      const reloadKey = 'asira_chunk_reload';
+      if (!sessionStorage.getItem(reloadKey)) {
+        sessionStorage.setItem(reloadKey, '1');
+        window.location.reload();
+      }
+      throw err;
+    })
+);
 
 const TAB_TO_PATH: Record<string, string> = {
   home: '/',
