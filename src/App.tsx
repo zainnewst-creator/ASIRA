@@ -3,6 +3,7 @@ import { Routes, Route, useNavigate, useLocation, Link } from 'react-router-dom'
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
+import { CoursesPage } from './pages/CoursesPage';
 import { AuthModal } from './components/AuthModal';
 import { CertificateVerificationModal } from './components/CertificateVerificationModal';
 import { ProfileModal } from './components/ProfileModal';
@@ -20,7 +21,6 @@ import { onAuthStateChanged, signOut, getRedirectResult } from 'firebase/auth';
 import { doc, getDoc, collection, query, where, updateDoc, setDoc, onSnapshot, deleteDoc } from 'firebase/firestore';
 
 // التحميل الكسول للصفحات الفرعية وبوابة التعليم لتقليص الحزمة الابتدائية (Code Splitting)
-const CoursesPage = lazy(() => import('./pages/CoursesPage').then((m) => ({ default: m.CoursesPage })));
 const ResearchPage = lazy(() => import('./pages/ResearchPage').then((m) => ({ default: m.ResearchPage })));
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 const TestimonialsPage = lazy(() => import('./pages/TestimonialsPage').then((m) => ({ default: m.TestimonialsPage })));
@@ -1161,6 +1161,7 @@ export const App: React.FC = () => {
       {/* محتوى الصفحة النشطة عبر React Router مع حماية المسارات وحدود الأخطاء */}
       <main style={{ flex: 1 }}>
         <ErrorBoundary
+          key={location.pathname}
           fallbackTitle="حدث خطأ أثناء عرض الصفحة"
           onBackToHome={() => navigate('/')}
         >
@@ -1172,7 +1173,7 @@ export const App: React.FC = () => {
               </div>
             }
           >
-            <Routes>
+            <Routes location={location} key={location.pathname}>
           <Route
             path="/"
             element={

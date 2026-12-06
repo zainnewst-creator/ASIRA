@@ -20,7 +20,8 @@ import {
   Archive,
   RotateCcw,
   Mail,
-  Loader2
+  Loader2,
+  BookOpen
 } from 'lucide-react';
 import { 
   MockPendingEnrollment, 
@@ -570,7 +571,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           className={`btn lms-tab-btn ${activeTab === 'overview' ? 'btn-primary' : 'btn-ghost'}`}
         >
           <Layers size={16} />
-          <span>المؤشرات والجاهزية الصفرية</span>
+          <span>الإحصائيات والمؤشرات</span>
         </button>
 
         <button
@@ -630,78 +631,225 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </button>
       </div>
 
-      {/* 1. تبويب: نظرة عامة والجاهزية الصفرية للميزانية */}
-      {activeTab === 'overview' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-          {/* بطاقات المؤشرات الرئيسية */}
-          <div className="grid-3">
-            <div className="card">
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>إجمالي الطلاب المسجلين بالمنصة</span>
-              <div style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--text-main)', marginTop: '0.25rem' }}>
-                1,250 طالب
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--accent-emerald)', marginTop: '0.35rem' }}>
-                +14% مقارنة بالشهر السابق
-              </div>
-            </div>
+      {/* 1. تبويب: الإحصائيات والمؤشرات المباشرة */}
+      {activeTab === 'overview' && (() => {
+        const studentUsersCount = usersList.filter((u) => u.role === 'student').length;
+        const instructorUsersCount = usersList.filter((u) => u.role === 'instructor').length;
+        const adminUsersCount = usersList.filter((u) => u.role === 'admin').length;
+        const activeUsersCount = usersList.filter((u) => u.status === 'active').length;
 
-            <div className="card">
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>طلبات الالتحاق المعلقة</span>
-              <div style={{ fontSize: '1.8rem', fontWeight: 900, color: '#f59e0b', marginTop: '0.25rem' }}>
-                {pendingCount} طلبات
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-                تحتاج مراجعة واعتماد الإدارة
-              </div>
-            </div>
+        const approvedEnrollmentsCount = enrollments.filter((e) => e.status === 'approved').length;
+        const rejectedEnrollmentsCount = enrollments.filter((e) => e.status === 'rejected').length;
 
-            <div className="card">
-              <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>الأبحاث المنشورة دولياً بالمعرض</span>
-              <div style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--primary-600)', marginTop: '0.25rem' }}>
-                48 ورقة بحثية
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
-                بمعاملات تأثير محكمة (Q1 / Q2)
-              </div>
-            </div>
-          </div>
+        const issuedCertsCount = certRequests.filter((c) => c.status === 'issued').length;
+        const pendingCertsCount = certRequests.filter((c) => c.status === 'pending' || c.status === 'processing').length;
+        const rejectedCertsCount = certRequests.filter((c) => c.status === 'rejected').length;
 
-          {/* بطاقة قياس البنية التحتية الصفرية (Zero-Cost Spark Tier) */}
-          <div className="card" style={{ border: '2px solid #10b981' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', marginBottom: '1rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <CheckCircle2 size={24} color="#10b981" />
-                <div>
-                  <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: 0 }}>
-                    حالة تشغيل المنصة: معمارية صفرية التكلفة 100% ($0.00 / شهر)
-                  </h3>
-                  <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>
-                    Firebase Spark Free Tier — بدون أي رسوم استضافة أو تخزين سحابي مدفوع
-                  </span>
+        const courseStatsMap = new Map<string, { title: string; approved: number; pending: number; total: number }>();
+        enrollments.forEach((e) => {
+          if (e.status === 'archived') return;
+          const key = e.courseId || e.courseTitle || 'other';
+          const prev = courseStatsMap.get(key) || { title: e.courseTitle || e.courseId || 'دورة أكاديمية', approved: 0, pending: 0, total: 0 };
+          if (e.status === 'approved') prev.approved += 1;
+          else if (e.status === 'pending') prev.pending += 1;
+          prev.total += 1;
+          courseStatsMap.set(key, prev);
+        });
+        const courseStats = Array.from(courseStatsMap.values()).sort((a, b) => b.total - a.total);
+        const maxCourseTotal = Math.max(1, ...courseStats.map((c) => c.total));
+        const totalUsersSafe = Math.max(1, usersList.length);
+
+        return (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            {/* بطاقات المؤشرات الرئيسية الحية */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
+              <div
+                className="card"
+                onClick={() => setActiveTab('users')}
+                style={{ cursor: 'pointer', borderTop: '3px solid var(--primary-600)' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>إجمالي المستخدمين بالمنصة</span>
+                  <Users size={18} color="var(--primary-600)" />
+                </div>
+                <div style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--text-main)', marginTop: '0.35rem' }}>
+                  {usersList.length} مستخدم
+                </div>
+                <div style={{ fontSize: '0.8rem', color: 'var(--accent-emerald)', marginTop: '0.35rem' }}>
+                  نشط: {activeUsersCount} • طلاب: {studentUsersCount} • مشرفين: {instructorUsersCount}
                 </div>
               </div>
-              <span className="badge badge-emerald" style={{ fontSize: '0.9rem', padding: '0.4rem 0.85rem' }}>
-                ميزانية مستقرة وآمنة
-              </span>
+
+              <div
+                className="card"
+                onClick={() => setActiveTab('enrollments')}
+                style={{ cursor: 'pointer', borderTop: '3px solid #f59e0b' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>الالتحاقات بالدورات</span>
+                  <BookOpen size={18} color="#f59e0b" />
+                </div>
+                <div style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--text-main)', marginTop: '0.35rem' }}>
+                  {approvedEnrollmentsCount} مقبول
+                </div>
+                <div style={{ fontSize: '0.8rem', color: pendingCount > 0 ? '#f59e0b' : 'var(--text-muted)', marginTop: '0.35rem', fontWeight: pendingCount > 0 ? 700 : 400 }}>
+                  {pendingCount > 0 ? `⏳ ${pendingCount} طلب بانتظار المراجعة` : 'لا توجد طلبات معلقة'} • مرفوض: {rejectedEnrollmentsCount}
+                </div>
+              </div>
+
+              <div
+                className="card"
+                onClick={() => setActiveTab('certificates')}
+                style={{ cursor: 'pointer', borderTop: '3px solid #10b981' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>الشهادات الأكاديمية</span>
+                  <Award size={18} color="#10b981" />
+                </div>
+                <div style={{ fontSize: '1.85rem', fontWeight: 900, color: '#10b981', marginTop: '0.35rem' }}>
+                  {issuedCertsCount} صادرة
+                </div>
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                  بانتظار الاعتماد: {pendingCertsCount} • مرفوض: {rejectedCertsCount}
+                </div>
+              </div>
+
+              <div
+                className="card"
+                onClick={() => setActiveTab(pendingMessagesCount > 0 ? 'messages' : 'researches')}
+                style={{ cursor: 'pointer', borderTop: '3px solid #6366f1' }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>الأبحاث ورسائل التواصل</span>
+                  <FileText size={18} color="#6366f1" />
+                </div>
+                <div style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--primary-600)', marginTop: '0.35rem' }}>
+                  {researches.length} بحث منشور
+                </div>
+                <div style={{ fontSize: '0.8rem', color: pendingMessagesCount > 0 ? '#ef4444' : 'var(--text-muted)', marginTop: '0.35rem', fontWeight: pendingMessagesCount > 0 ? 700 : 400 }}>
+                  رسائل جديدة: {pendingMessagesCount} من أصل {contactMessages.length}
+                </div>
+              </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
-              <div style={{ padding: '0.85rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-                <strong style={{ display: 'block', fontSize: '0.88rem' }}>تخزين ملفات الطلاب:</strong>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>عبر روابط Google Drive الشخصية (تكلفة سحابية: 0$)</span>
+            {/* إحصائيات تفصيلية: توزيع الصلاحيات + توزيع الالتحاقات حسب الكورس */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.25rem' }}>
+              {/* توزيع الالتحاقات حسب الكورس */}
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>إقبال الطلاب حسب الكورس</h3>
+                  <button onClick={() => setActiveTab('enrollments')} className="btn btn-ghost" style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem' }}>
+                    إدارة الطلبات
+                  </button>
+                </div>
+                {courseStats.length === 0 ? (
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
+                    لا توجد طلبات التحاق مسجلة بعد لعرض إحصائياتها.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+                    {courseStats.slice(0, 6).map((cs) => (
+                      <div key={cs.title}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.83rem', marginBottom: '0.3rem', gap: '0.5rem' }}>
+                          <strong style={{ color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cs.title}</strong>
+                          <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>
+                            {cs.approved} مقبول {cs.pending > 0 ? `• ${cs.pending} معلق` : ''}
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'var(--bg-subtle)', overflow: 'hidden', display: 'flex' }}>
+                          <div style={{ width: `${(cs.approved / maxCourseTotal) * 100}%`, background: '#10b981' }} />
+                          <div style={{ width: `${(cs.pending / maxCourseTotal) * 100}%`, background: '#f59e0b' }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div style={{ padding: '0.85rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-                <strong style={{ display: 'block', fontSize: '0.88rem' }}>بث مقاطع المحاضرات:</strong>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>تضمين محمي عبر YouTube مجاناً (عرض نطاق: 0$)</span>
-              </div>
-              <div style={{ padding: '0.85rem', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-md)' }}>
-                <strong style={{ display: 'block', fontSize: '0.88rem' }}>قاعدة البيانات Firestore:</strong>
-                <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>استعلامات محسنة ضمن الحد المجاني (50k قراءة يومياً)</span>
+
+              {/* توزيع الصلاحيات وحالة الحسابات */}
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                  <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>توزيع الأدوار والصلاحيات</h3>
+                  <button onClick={() => setActiveTab('users')} className="btn btn-ghost" style={{ fontSize: '0.78rem', padding: '0.25rem 0.6rem' }}>
+                    إدارة المستخدمين
+                  </button>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: '0.3rem' }}>
+                      <span>الطلاب (Students)</span>
+                      <strong>{studentUsersCount} ({Math.round((studentUsersCount / totalUsersSafe) * 100)}%)</strong>
+                    </div>
+                    <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'var(--bg-subtle)', overflow: 'hidden' }}>
+                      <div style={{ width: `${(studentUsersCount / totalUsersSafe) * 100}%`, height: '100%', background: 'var(--primary-600)' }} />
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: '0.3rem' }}>
+                      <span>المشرفون الأكاديميون (Instructors)</span>
+                      <strong>{instructorUsersCount} ({Math.round((instructorUsersCount / totalUsersSafe) * 100)}%)</strong>
+                    </div>
+                    <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'var(--bg-subtle)', overflow: 'hidden' }}>
+                      <div style={{ width: `${(instructorUsersCount / totalUsersSafe) * 100}%`, height: '100%', background: '#10b981' }} />
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', marginBottom: '0.3rem' }}>
+                      <span>المدراء العامون (Admins)</span>
+                      <strong>{adminUsersCount} ({Math.round((adminUsersCount / totalUsersSafe) * 100)}%)</strong>
+                    </div>
+                    <div style={{ width: '100%', height: '8px', borderRadius: '999px', background: 'var(--bg-subtle)', overflow: 'hidden' }}>
+                      <div style={{ width: `${(adminUsersCount / totalUsersSafe) * 100}%`, height: '100%', background: '#f59e0b' }} />
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
+
+            {/* أحدث النشاطات في سجل التدقيق */}
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <h3 style={{ fontSize: '1.05rem', fontWeight: 800, margin: 0 }}>أحدث النشاطات في المنصة</h3>
+                <button onClick={() => setActiveTab('audit_logs')} className="btn btn-outline" style={{ fontSize: '0.8rem', padding: '0.35rem 0.75rem' }}>
+                  عرض سجل التدقيق الكامل ({auditLogs.length})
+                </button>
+              </div>
+              {auditLogs.length === 0 ? (
+                <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', margin: 0 }}>
+                  لا توجد عمليات مسجلة في سجل التدقيق حتى الآن.
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                  {auditLogs.slice(0, 5).map((log) => (
+                    <div
+                      key={log.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                        padding: '0.65rem 0.85rem',
+                        background: 'var(--bg-subtle)',
+                        borderRadius: 'var(--radius-md)',
+                        fontSize: '0.84rem',
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: 'var(--text-main)' }}>{log.action}</strong>
+                        <span style={{ color: 'var(--text-muted)', marginRight: '0.5rem' }}>— {log.details}</span>
+                      </div>
+                      <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                        {log.actorName} • {log.timestamp ? log.timestamp.split('T')[0] : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 2. تبويب: إدارة طلبات الالتحاق المعلقة بالكورسات */}
       {activeTab === 'enrollments' && (
