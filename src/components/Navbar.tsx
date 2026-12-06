@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, LogOut, ShieldCheck, Settings } from 'lucide-react';
+import { BookOpen, Moon, Sun, UserCircle2, ArrowLeft, Menu, X, ShieldCheck } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
 
 interface NavbarProps {
@@ -23,7 +23,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   currentUser,
   onLogout,
   onOpenVerifyCert,
-  onOpenProfile,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
@@ -158,34 +157,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <UserCircle2 size={17} />
                   <span style={{ maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-block' }}>لوحة التحكم ({currentUser.name})</span>
                 </button>
-                {onOpenProfile && (
-                  <button
-                    onClick={onOpenProfile}
-                    className="btn btn-ghost"
-                    id="navbar-profile-btn"
-                    title="الملف الشخصي الأكاديمي"
-                    aria-label="الملف الشخصي الأكاديمي"
-                    style={{ padding: '0.45rem', borderRadius: 'var(--radius-full)' }}
-                  >
-                    <Settings size={18} />
-                  </button>
-                )}
-                {onLogout && (
-                  <button
-                    onClick={onLogout}
-                    className="btn btn-ghost"
-                    id="navbar-logout-btn"
-                    title="تسجيل الخروج من المنصة"
-                    aria-label="تسجيل الخروج من المنصة"
-                    style={{
-                      padding: '0.45rem',
-                      borderRadius: 'var(--radius-full)',
-                      color: '#ef4444',
-                    }}
-                  >
-                    <LogOut size={18} />
-                  </button>
-                )}
               </>
             ) : (
               <button
@@ -294,41 +265,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <UserCircle2 size={18} style={{ flexShrink: 0 }} />
                   <span style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>الدخول للوحة التعليم ({currentUser.name})</span>
                 </button>
-                {onOpenProfile && (
-                  <button
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      onOpenProfile();
-                    }}
-                    className="btn btn-outline"
-                    style={{ width: '100%', justifyContent: 'center', padding: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
-                  >
-                    <Settings size={16} />
-                    <span>الملف الشخصي الأكاديمي</span>
-                  </button>
-                )}
-                {onLogout && (
-                  <button
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      onLogout();
-                    }}
-                    className="btn btn-outline"
-                    style={{
-                      width: '100%',
-                      justifyContent: 'center',
-                      padding: '0.6rem',
-                      color: '#ef4444',
-                      borderColor: 'rgba(239, 68, 68, 0.4)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.5rem'
-                    }}
-                  >
-                    <LogOut size={16} />
-                    <span>تسجيل الخروج</span>
-                  </button>
-                )}
               </div>
             ) : (
               <button

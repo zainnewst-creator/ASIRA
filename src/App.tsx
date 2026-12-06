@@ -1139,9 +1139,9 @@ export const App: React.FC = () => {
         usersList={usersList}
         onUpdateUserRole={handleUpdateUserRole}
         onToggleUserStatus={handleToggleUserStatus}
-        onNavigateTab={(tab) => setCurrentTab(tab)}
+        onNavigateTab={(tab) => window.location.assign(TAB_TO_PATH[tab] || '/')}
         onLogout={handleLogout}
-        onBackToPortal={() => navigate('/')}
+        onBackToPortal={() => window.location.assign('/')}
         onOpenProfile={() => setIsProfileOpen(true)}
         isDark={isDark}
         toggleTheme={toggleTheme}
